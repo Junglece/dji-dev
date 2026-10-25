@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv*/
+state/
+logs/
+projects/*/config/connection.json
+projects/*/parameters/exports/
+projects/*/recordings/
+projects/*/logs/
+build/
+dist/

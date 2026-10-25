@@ -1,0 +1,91 @@
+{
+  "format_version": 1,
+  "project": "a_board",
+  "parameter_source": "legacy_config",
+  "parameters": [
+    {
+      "slot": 0,
+      "name": "host_frame_timeout_ms",
+      "label": "残帧超时",
+      "type": "uint32",
+      "unit": "ms",
+      "default": 2000,
+      "minimum": 100,
+      "maximum": 60000,
+      "id_macro": "PROTO_PARAM_HOST_FRAME_TIMEOUT_MS",
+      "default_macro": "PROTO_HOST_FRAME_TIMEOUT_DEFAULT_MS",
+      "minimum_macro": "PROTO_HOST_FRAME_TIMEOUT_MIN_MS",
+      "maximum_macro": "PROTO_HOST_FRAME_TIMEOUT_MAX_MS"
+    },
+    {
+      "slot": 1,
+      "name": "uart_tx_submit_wait_ms",
+      "label": "发送队列提交等待",
+      "type": "uint32",
+      "unit": "ms",
+      "default": 10,
+      "minimum": 0,
+      "maximum": 100,
+      "id_macro": "PROTO_PARAM_UART_TX_SUBMIT_WAIT_MS",
+      "default_macro": "PROTO_UART_TX_WAIT_DEFAULT_MS",
+      "minimum_macro": "PROTO_UART_TX_WAIT_MIN_MS",
+      "maximum_macro": "PROTO_UART_TX_WAIT_MAX_MS"
+    },
+    {
+      "slot": 2,
+      "name": "esc_timeout_ms",
+      "label": "电调命令失联超时",
+      "type": "uint32",
+      "unit": "ms",
+      "default": 100,
+      "minimum": 20,
+      "maximum": 2000,
+      "id_macro": "PROTO_PARAM_ESC_TIMEOUT_MS",
+      "default_macro": "PROTO_ESC_TIMEOUT_DEFAULT_MS",
+      "minimum_macro": "PROTO_ESC_TIMEOUT_MIN_MS",
+      "maximum_macro": "PROTO_ESC_TIMEOUT_MAX_MS"
+    },
+    {
+      "slot": 3,
+      "name": "esc_pulse_min_us",
+      "label": "电调最小脉宽",
+      "type": "uint32",
+      "unit": "us",
+      "default": 1000,
+      "minimum": 1000,
+      "maximum": 1500,
+      "id_macro": "PROTO_PARAM_ESC_PULSE_MIN_US",
+      "default_macro": "PROTO_ESC_PULSE_MIN_DEFAULT_US",
+      "minimum_macro": "PROTO_ESC_PULSE_MIN_MIN_US",
+      "maximum_macro": "PROTO_ESC_PULSE_MIN_MAX_US"
+    },
+    {
+      "slot": 4,
+      "name": "esc_pulse_zero_us",
+      "label": "电调零点脉宽",
+      "type": "uint32",
+      "unit": "us",
+      "default": 1500,
+      "minimum": 1000,
+      "maximum": 2000,
+      "id_macro": "PROTO_PARAM_ESC_PULSE_ZERO_US",
+      "default_macro": "PROTO_ESC_PULSE_ZERO_DEFAULT_US",
+      "minimum_macro": "PROTO_ESC_PULSE_ZERO_MIN_US",
+      "maximum_macro": "PROTO_ESC_PULSE_ZERO_MAX_US"
+    },
+    {
+      "slot": 5,
+      "name": "esc_pulse_max_us",
+      "label": "电调最大脉宽",
+      "type": "uint32",
+      "unit": "us",
+      "default": 2000,
+      "minimum": 1500,
+      "maximum": 2000,
+      "id_macro": "PROTO_PARAM_ESC_PULSE_MAX_US",
+      "default_macro": "PROTO_ESC_PULSE_MAX_DEFAULT_US",
+      "minimum_macro": "PROTO_ESC_PULSE_MAX_MIN_US",
+      "maximum_macro": "PROTO_ESC_PULSE_MAX_MAX_US"
+    }
+  ]
+}

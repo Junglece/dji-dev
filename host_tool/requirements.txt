@@ -1,0 +1,3 @@
+# Serial host runtime dependencies
+pyserial>=3.4
+psutil>=5.6

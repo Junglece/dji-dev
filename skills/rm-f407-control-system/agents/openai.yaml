@@ -1,0 +1,4 @@
+interface:
+  display_name: "DJI C-board Firmware"
+  short_description: "Maintain C-board firmware and serial host interfaces"
+  default_prompt: "Use $rm-f407-control-system to implement a change following the repository architecture and communication contracts."

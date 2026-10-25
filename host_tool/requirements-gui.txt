@@ -1,0 +1,5 @@
+# Qt 窗口使用独立 Python 3.10+ 环境，不覆盖现有 CLI 环境。
+-r requirements.txt
+PySide6-Essentials>=6.6,<7
+pyqtgraph>=0.13.3,<0.15
+numpy>=1.24,<3

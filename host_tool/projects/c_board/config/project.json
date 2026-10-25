@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "project": "c_board",
+  "parameter_source": "device_catalog",
+  "parameters": [
+    {
+      "slot": 0,
+      "name": "host_frame_timeout_ms",
+      "label": "残帧超时",
+      "type": "uint32",
+      "unit": "ms",
+      "default": 2000,
+      "minimum": 100,
+      "maximum": 60000,
+      "id_macro": "PROTO_PARAM_HOST_FRAME_TIMEOUT_MS",
+      "default_macro": "PROTO_HOST_FRAME_TIMEOUT_DEFAULT_MS",
+      "minimum_macro": "PROTO_HOST_FRAME_TIMEOUT_MIN_MS",
+      "maximum_macro": "PROTO_HOST_FRAME_TIMEOUT_MAX_MS"
+    },
+    {
+      "slot": 1,
+      "name": "uart_tx_submit_wait_ms",
+      "label": "发送队列提交等待",
+      "type": "uint32",
+      "unit": "ms",
+      "default": 2,
+      "minimum": 0,
+      "maximum": 4,
+      "id_macro": "PROTO_PARAM_UART_TX_SUBMIT_WAIT_MS",
+      "default_macro": "PROTO_UART_TX_WAIT_DEFAULT_MS",
+      "minimum_macro": "PROTO_UART_TX_WAIT_MIN_MS",
+      "maximum_macro": "PROTO_UART_TX_WAIT_MAX_MS"
+    }
+  ]
+}

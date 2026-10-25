@@ -1,0 +1,27 @@
+root = true
+
+# 默认 LF：仓库里手写的源码/文档实际都是 LF，CubeMX 生成区单独规定（见文件末尾）。
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{c,h}]
+indent_style = space
+indent_size = 4
+
+[*.{md,json,yml,yaml}]
+indent_style = space
+indent_size = 2
+
+[*.ps1]
+charset = utf-8-bom
+
+# CubeMX 生成的 Core/ 与工程文件保持 CRLF（生成器风格，不要手工改）
+[firmware/**/Core/**]
+end_of_line = crlf
+
+[*.{uvprojx,uvoptx,ioc}]
+insert_final_newline = false
+trim_trailing_whitespace = false

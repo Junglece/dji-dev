@@ -2,8 +2,8 @@
 cli.py — 命令行入口（先做 CLI，GUI 复用同一 OTA 核心，见 host-application-engineering 规范）
 
 用法：
-  python cli.py --projects                          列出可选项目（c_board / a_board）与各自的链路、速率
-  python cli.py --project a_board --selfcheck       先选项目，再跑公共向量 + 该项目的固件对账
+  python cli.py --projects                          列出可选项目（c_board）与各自的链路、速率
+  python cli.py --project c_board --selfcheck       先选项目，再跑公共向量 + 该项目的固件对账
   python cli.py --list                              列出可用串口
   python cli.py --selfcheck                         校验 CRC 与帧编解码（不需要硬件）
   # 业务号按项目解释：--project 不写时用 c_board；C 板变量流为 0x4B，不发送退役台架命令

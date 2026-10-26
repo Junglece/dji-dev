@@ -21,7 +21,7 @@ class GuiSession:
             self.debug.stop()
 
     def upgrade(self, raw, prepared=None):
-        if self.project_name not in ("c_board", "a_board"):
+        if self.project_name != "c_board":
             raise ValueError("通用串口不支持项目 OTA")
         with self.link.exclusive():
             state = self.host.probe_state(timeout=min(self.timeout, 2.0))

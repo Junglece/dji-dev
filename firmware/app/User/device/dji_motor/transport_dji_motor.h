@@ -19,11 +19,11 @@ typedef enum
 } DjiMotorModel_e;
 typedef enum
 {
-    DJI_MOTOR_DRIVE_VOLTAGE = 0,
-    DJI_MOTOR_DRIVE_CURRENT = 1
+    DJI_MOTOR_DRIVE_VOLTAGE = 0, /* 命令为电压协议raw，不是V。 */
+    DJI_MOTOR_DRIVE_CURRENT = 1  /* 命令为电流协议raw，不是A；须匹配实物电调模式。 */
 } DjiMotorDriveMode_e;
 
-/* 返回该实例的反馈 ID、命令组 ID、组内槽位和协议满量程；非法配置返回 0。 */
+/* 返回标准CAN反馈ID、命令组ID、0..3槽位及正数raw幅值上限；只查映射，不收发。 */
 int DjiMotorTransport_GetCanAddress(DjiMotorModel_e model, uint8_t esc_id, DjiMotorDriveMode_e drive_mode,
                            uint16_t *rx_id, uint16_t *tx_id, uint8_t *slot, int16_t *limit);
 #endif

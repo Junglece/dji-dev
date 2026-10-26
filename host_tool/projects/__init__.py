@@ -1,22 +1,4 @@
-"""项目业务模块注册表（显式选择 c_board / a_board 之后才加载）。
-
-分层（见 docs/多项目与构建指南.md）：
-
-  公共层：protocol.py（16 字节帧信封 / CRC / 系统会话 0x01,0x02,0x03,0x05 / OTA 0x10..0x13）、
-          ota_host.py（会话与 OTA 状态机）、serial_transport.py（串口与 TCP 两种传输）、
-          device_finder.py、paths.py、gui_config.py
-  项目层：projects/<名字>/ —— 该项目的代码、配置和参数结果独立归属；
-          config/project.json 描述固定参数；parameters/exports 保存电脑参数快照。
-          模块提供默认串口参数、链路说明、固件仓库位置、
-          业务号（0x40..0x7F）含义与固定向量，以及"本工具声明 ↔ 该固件仓库头文件"的对账。
-
-为什么必须显式选项目：业务号按项目解释，同一个 0x51 在 C 板是执行器遥测、在 A 板是
-（提案中的）电调；同一个 0x50 的快照长度 C 板 96 B、A 板 80 B。只凭消息号解码会在两块板
-之间串味。公共层不认识"哪块板"，它只认帧。
-
-新增项目：复制一个项目目录（声明 NAME/LABEL/DEFAULT_BAUD/HOST_LINK/FIRMWARE_REPO/MESSAGES
-与 contract_checks），不要复制 OTA 核心。
-"""
+"""C板项目注册与参数定义；通用串口模式独立于板端协议。"""
 
 import importlib
 import json
@@ -26,7 +8,7 @@ import sys
 
 from host_app.data import paths
 
-PROJECT_NAMES = ("c_board", "a_board")
+PROJECT_NAMES = ("c_board",)
 DEFAULT_PROJECT = "c_board"
 
 OK = "OK"
@@ -35,7 +17,7 @@ SKIP = "SKIP"
 
 
 def workspace_dir():
-    """两个固件仓库所在的工作区目录（本文件在 host_tool/projects/ 下）。
+    """固件源码所在的工作区目录（本文件在 host_tool/projects/ 下）。
 
     源码运行：paths.app_dir() = host_tool           -> ..      = 工作区
     打包 exe：paths.app_dir() = exe 自己所在目录    -> ../..   = 工作区（exe 通常在 host_tool\dist）

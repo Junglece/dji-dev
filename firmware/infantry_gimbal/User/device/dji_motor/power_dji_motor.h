@@ -3,8 +3,9 @@
 #define POWER_DJI_MOTOR_H
 #include "transport_dji_motor.h"
 
-/* P=c0+c1*x+c2*w+c3*x*w+c4*x*x+c5*w*w，w固定为转子rad/s。
- * x=command_raw*command_to_input；M3508+C620的x为指令电流A。 */
+/* P=c0+c1*x+c2*w+c3*x*w+c4*x*x+c5*w*w，P为模型W，w为转子rad/s。
+ * x=command_raw*command_to_input；M3508+C620的x为指令电流A，不用反馈current_raw代替。
+ * 系数单位须使各项均为W；减速比及输出轴速度不在此公式中重复换算。 */
 typedef struct
 {
     DjiMotorModel_e motor_model;

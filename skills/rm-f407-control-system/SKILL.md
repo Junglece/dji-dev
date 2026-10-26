@@ -38,7 +38,7 @@ Before implementation, read the root README, [architecture and development rules
 
 - Query the compiled variable catalog; preserve IDs, units, access, defaults and owner setters. Do not add arbitrary-address RAM access or a mirrored per-variable Python list.
 - Preserve 0x41..0x43 and current catalog/stream protocols. C-board 0x47/0x50/0x51 are retired. OTA waits for confirmed Bootloader readiness; telemetry STOP confirmation alone must not block the upgrade path.
-- Keep host core shared across C/A project adapters. Project runtime logs, captures and exported parameters stay separate and local. The spare A-board firmware uses its own memory and hardware contracts; C-board evidence does not certify it.
+- Keep the serial host core shared across C-board project adapters. Project runtime logs, captures and exported parameters stay separate and local.
 - Refactoring preserves gains, units, directions, timing, protocol bytes and calculation order. Check the affected build/Map, actual public call sites and applicable local regression; identify untested hardware behavior explicitly.
 - Preserve third-party licenses and generated markers. Do not commit credentials, personal paths, hardware serials, debugger sessions, captures or build artifacts. Use relative paths and local environment variables.
 - Git publication, remote changes and hardware actions require explicit authorization. Prepare source-only delivery according to the documented scope; local test/verification tools are not part of the current delivery.

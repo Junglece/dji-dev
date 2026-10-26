@@ -8,6 +8,8 @@ typedef enum
     DJI_MOTOR_SPEED_PID = 0,
     DJI_MOTOR_POSITION_PID = 1
 } DjiMotorPidLoop_e;
+/* 增益单位：Kp=输出/误差，Ki=输出/(误差*s)，Kd=输出*s/误差。
+ * 电机位置环：误差rad、输出rad/s；速度环：误差rad/s、输出归一化effort。 */
 typedef struct
 {
     float kp, ki, kd;
@@ -28,7 +30,7 @@ typedef struct
 {
     float kp, ki, kd;
     float out_min, out_max;
-    float integral;
+    float integral; /* 已乘Ki的积分输出，与out_min/out_max同单位。 */
     float prev_measured;
     float derivative_tau_s; /* 0=原始测量微分，>0=一阶低通时间常数 */
     float filtered_derivative;
@@ -40,6 +42,6 @@ typedef struct
 void DjiMotorPid_Init(DjiMotorPid_t *pid, float kp, float ki, float kd, float out_min, float out_max);
 /* 清积分/微分历史，保留增益和限幅。 */
 void DjiMotorPid_Reset(DjiMotorPid_t *pid);
-/* 返回限幅输出；参数范围由调用者校验，非有限误差/微分清历史并返回0。 */
+/* setpoint/measured须同单位、同参考及同方向，dt_s为秒；返回限幅输出，非法误差/微分归零。 */
 float DjiMotorPid_Step(DjiMotorPid_t *pid, float setpoint, float measured, float dt_s);
 #endif

@@ -8,6 +8,11 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 
+/* 单位与参考约定：角度rad、角速度rad/s、时间us、温度degC、功率W。
+ * ROTOR_SIDE沿编码器正方向；SHAFT_SIDE按direction/gear_ratio换算。
+ * 连续角以启动首个反馈为0；单圈角是编码器绝对角[0,2pi)，不以启动归零。
+ * effort是装配输出包线的比例；raw是协议整数，均不直接表示实测电流/力矩。 */
+
 /* ===== 控制选择与参数 ===== */
 typedef enum
 {
@@ -36,15 +41,15 @@ typedef struct
     uint8_t esc_id;
     DjiMotorDriveMode_e drive_mode;
     /* 机械关系；gear_ratio=0时输出轴量不可用，只能控制转子侧。 */
-    int8_t direction;
-    float gear_ratio;
-    float shaft_zero_rad;
+    int8_t direction; /* 输出轴相对转子的正方向，+1/-1；不改变转子反馈。 */
+    float gear_ratio; /* 转子转角/输出轴转角，正数；0表示未知。 */
+    float shaft_zero_rad; /* 输出轴rad零偏；输出轴连续角换算后减去此值。 */
     /* 两环使用同一控制侧；单圈绝对角只支持转子侧。 */
     DjiMotorControlSide_e control_side;
     DjiMotorPositionFeedback_e position_feedback;
-    float max_speed_rad_s, max_position_rad;
+    float max_speed_rad_s, max_position_rad; /* 控制侧目标绝对值上限；机构行程另由业务约束。 */
     float position_speed_limit_rad_s; /* 位置外环输出速度上限。 */
-    int16_t max_command_raw; /* 装配输出包线，不超过型号协议上限。 */
+    int16_t max_command_raw; /* effort=1对应的raw幅值，不能超过所选型号/驱动模式协议上限。 */
     DjiMotorPidConfig_t speed_pid, position_pid;
     const DjiMotorPowerModel_t *power_model; /* 共享静态模型，NULL表示不使用组功率功能。 */
 } DjiMotorConfig_t;
@@ -53,13 +58,13 @@ typedef struct
 typedef struct
 {
     DjiMotorMode_e mode;
-    float target_speed_rad_s, target_position_rad, target_effort;
+    float target_speed_rad_s, target_position_rad, target_effort; /* 控制侧速度/位置目标及-1..1直接输出。 */
     DjiMotorPidConfig_t speed_pid, position_pid;
 } DjiMotorControlData_t;
 typedef struct
 {
     DjiMotorMode_e mode;
-    float speed_rad_s, position_rad, effort;
+    float speed_rad_s, position_rad, effort; /* 与ControlData目标同单位、同参考及同正方向。 */
 } DjiMotorRequest_t;
 
 /* GetState成功即有基本反馈；有效位仅描述可选的输出轴/温度字段。 */
@@ -71,20 +76,20 @@ typedef struct
     uint32_t feedback_reads; /* 成功解析次数，可包含同一帧的重复读取。 */
     uint32_t valid_mask;
     /* 原始反馈及转子量：连续角以首个合法样本为0，单圈角不归零。 */
-    uint16_t encoder_counts;
+    uint16_t encoder_counts; /* 单圈协议计数，当前型号均为0..8191。 */
     int16_t current_raw; /* 协议原值，不冒充A或Nm。 */
     int64_t motor_position_counts;
     float motor_position_rad, motor_single_turn_rad, motor_speed_rad_s;
     /* 输出轴角=direction*转子连续角/gear_ratio-shaft_zero_rad。 */
-    float shaft_position_rad, shaft_speed_rad_s;
+    float shaft_position_rad, shaft_speed_rad_s; /* 有效性由VALID_SHAFT标记；上电首帧角为-shaft_zero_rad。 */
     float temperature_c;
 } DjiMotorStateData_t;
 typedef struct
 {
     uint32_t timestamp_us; /* 控制计算时间，不是CAN发送完成时间。 */
-    float speed_reference_rad_s; /* 位置外环输出，或直接速度目标。 */
+    float speed_reference_rad_s; /* 控制侧rad/s；位置外环输出或速度目标，STOP/EFFORT时为0。 */
     float effort_before_power_limit, effort_after_power_limit; /* -1..1，不代表物理力矩。 */
-    int16_t command_before_power_limit_raw, command_after_power_limit_raw;
+    int16_t command_before_power_limit_raw, command_after_power_limit_raw; /* 协议正方向的raw；输出轴控制已含direction。 */
     uint8_t online;
 } DjiMotorOutputData_t;
 
@@ -118,7 +123,7 @@ typedef struct
     DjiMotor_t *const *motors;
     uint8_t count;
     uint8_t enabled; /* 0只预测，1应用limit_w；不授予电机输出权限。 */
-    float limit_w;
+    float limit_w; /* 全组模型功率预算，W，不是每台预算。 */
 } DjiMotorPowerGroup_t;
 typedef struct
 {
@@ -138,9 +143,9 @@ int DjiMotor_ConfigureCanGroups(DjiMotor_t *const *motors, uint8_t count);
 /* ===== 请求设置：只改活动RAM，不立即计算或发送 ===== */
 /* 选择速度单环，目标rad/s，单位侧由control_side固定。 */
 int DjiMotor_SetSpeed(DjiMotor_t *motor, float speed_rad_s);
-/* 选择位置—速度串级，目标rad；连续/圆周由实例配置固定。 */
+/* 选择位置—速度串级：连续角采用控制侧参考，单圈绝对角须在[0,2pi)；不是度。 */
 int DjiMotor_SetPosition(DjiMotor_t *motor, float position_rad);
-/* 跳过PID给-1..1直接输出，仍经过反馈在线、许可和输出包线。 */
+/* 给-1..1直接输出；正方向随control_side，仍经过在线/许可/包线，不接收Nm或A。 */
 int DjiMotor_SetEffort(DjiMotor_t *motor, float effort);
 /* 改为STOP并保留目标/增益，下一控制拍零输出。 */
 void DjiMotor_Stop(DjiMotor_t *motor);
@@ -162,7 +167,7 @@ int DjiMotor_SubmitCanGroups(uint8_t bus, int output_enabled);
 /* ===== 只读副本：不取走队列数据，不触发采样、计算或发送 ===== */
 /* 复制当前模式、目标和活动PID。 */
 int DjiMotor_GetControl(DjiMotor_t *motor, DjiMotorControlData_t *out);
-/* 复制反馈，首帧前失败；年龄取rx_timestamp_us。 */
+/* 复制反馈，首帧前失败；成功不表示在线，消费者用原rx_timestamp_us判断年龄。 */
 int DjiMotor_GetState(DjiMotor_t *motor, DjiMotorStateData_t *out);
 /* 复制最新计算输出；不代表硬件已执行。 */
 int DjiMotor_GetOutput(DjiMotor_t *motor, DjiMotorOutputData_t *out);

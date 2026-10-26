@@ -1,10 +1,8 @@
 # Local environments, runtime data and debugger state
 /tests/
 /extras/
-/board_a/tests/
 /tools/*
 !/tools/make_bin.cmd
-/board_a/tools/*
 !/board_a/tools/make_bin.cmd
 **/__pycache__/
 *.py[cod]
@@ -14,7 +12,6 @@
 **/DebugConfig/
 **/MXTmpFiles/
 **/MDK-ARM/RM_F407_*/
-**/MDK-ARM/RM_BoardA_*/
 *.o
 *.d
 *.crf

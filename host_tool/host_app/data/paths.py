@@ -24,7 +24,7 @@ def config_path() -> str:
 
 
 def project_dir(name: str) -> str:
-    if name not in ("a_board", "c_board", "generic"):
+    if name not in ("c_board", "generic"):
         raise ValueError("未知项目：" + str(name))
     return os.path.join(app_dir(), "projects", name)
 

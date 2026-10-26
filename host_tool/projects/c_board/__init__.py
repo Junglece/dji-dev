@@ -27,7 +27,7 @@ APPS = {
                                "RM_F407_Bootloader", "RM_F407_Bootloader.bin"),
 }
 
-# 本项目的 0x50 快照长度：C 板 96 B，A 板 80 B —— 同一个号、不同长度，不能共用解码。
+# C板旧快照布局固定为96B；当前变量遥测使用板端目录协议。
 SNAPSHOT_0X50_BYTES = 96
 
 # 参数名/范围是本项目固件 shared/protocol/tuning_messages.h 的镜像。

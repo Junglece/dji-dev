@@ -2,7 +2,7 @@
 
 **固件版本：2026.10.25 开发快照，云台／底盘精简版。**
 
-基于RoboMaster C型开发板（STM32F407IGH6）的C语言固件，包含独立Bootloader、中性种子、云台和底盘工程，以及Python串口上位机。云台／底盘已完成基础上机运行验证；小电脑物理通信和整车全部工况尚未完整验收。A板代码为独立备用工程，不继承C板验证结果。
+基于RoboMaster C型开发板（STM32F407IGH6）的C语言固件，包含独立Bootloader、中性种子、云台和底盘工程，以及Python串口上位机。云台／底盘已完成基础上机运行验证；小电脑物理通信和整车全部工况尚未完整验收。
 
 本仓库提供源码，需编译生成固件后下载。三个C板APP使用同一APP分区，一块板一次运行其中一个。
 
@@ -18,8 +18,7 @@
 ```text
 firmware/    C板四个独立工程：Core、Drivers、Middlewares、User和MDK-ARM
 shared/      主机协议、编解码和Boot Request交接常量
-host_tool/   Python串口上位机及C／A板适配
-board_a/     A板独立备用工程
+host_tool/   Python串口上位机及C板适配
 tools/       make_bin.cmd，构建时导出BIN
 docs/        架构、任务、开发规范；protocol子目录说明通信格式
 skills/      一份项目技术规范Skill
@@ -28,7 +27,6 @@ skills/      一份项目技术规范Skill
 - 查看任务、控制链路或新增业务：[架构与开发说明](docs/README.md)。
 - 查看上位机消息和整机CAN数据格式：[通信协议](docs/protocol/README.md)。
 - 使用Python GUI／CLI：[上位机说明](host_tool/README.md)。
-- 使用A板：[A板说明](board_a/README.md)。
 - 自动化修改入口：[AGENTS.md](AGENTS.md)及[项目Skill](skills/rm-f407-control-system/SKILL.md)。
 
 ## 2. 整体架构图
@@ -166,4 +164,4 @@ C板USART1为**TX PA9、RX PB7、921600、8N1、无流控**。USB-TTL采用3.3V�
 
 ## 6. 第三方组件
 
-firmware及board_a/firmware包含ST HAL、CMSIS和FreeRTOS，原始版权、许可证及声明保留在组件目录。上位机依赖pyserial、psutil、PySide6-Essentials、pyqtgraph和numpy，按requirements安装，依赖本身不打包进仓库。各组件继续适用其原有许可。
+firmware包含ST HAL、CMSIS和FreeRTOS，原始版权、许可证及声明保留在组件目录。上位机依赖pyserial、psutil、PySide6-Essentials、pyqtgraph和numpy，按requirements安装，依赖本身不打包进仓库。各组件继续适用其原有许可。

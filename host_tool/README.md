@@ -2,7 +2,7 @@
 
 以Python源码运行，建议Python 3.10+。安装GUI依赖：`python -m venv .venv-gui`，然后用该环境执行`python -m pip install -r requirements-gui.txt`。运行`.venv-gui/Scripts/python.exe -B qt_gui.py`或Windows双击run_gui.cmd。仅用CLI时安装requirements.txt，执行`python -B cli.py --help`。
 
-C板选择c_board、有线串口和实际COM口，921600 8N1。先连接／探测，再在OTA页选择正确APP BIN；连接恢复后加载板端变量。A板选择a_board，备用固件位于../board_a；两种项目独立定义参数和业务协议。
+C板选择c_board、有线串口和实际COM口，921600 8N1。先连接／探测，再在OTA页选择正确APP BIN；连接恢复后加载板端变量。
 
 三个C板APP共用同一上位机入口，通过实际变量目录调参。种子、云台、底盘的BIN必须手动选对。曲线叠加显示，刻度处滚轮缩放X／Y，恢复跟随保留手动范围；分隔条调整高度／宽度。采集连续运行直到显式停止或升级。
 

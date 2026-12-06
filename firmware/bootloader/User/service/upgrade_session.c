@@ -33,12 +33,6 @@ static FrameParser_t            s_parser;
 static ProtoFrame_t             s_frame;
 static uint8_t                  s_tx[UPGRADE_TX_BYTES];
 
-/* 读取存储层的下一期望字节偏移。 */
-static uint32_t Session_NextOffset(void)
-{
-    return ImageStore_NextOffset();
-}
-
 /* 判断当前阶段是否允许操作已建立的传输。 */
 static int Session_IsOpen(void)
 {
@@ -50,12 +44,7 @@ static int Session_IsOpen(void)
 static void Session_ClearTransfer(void)
 {
     s_session.op_id                  = 0u;
-    s_session.image.target_profile   = 0u;
-    s_session.image.image_size       = 0u;
-    s_session.image.image_crc32      = 0u;
-    s_session.image.firmware_version = 0u;
-    s_session.image.block_bytes      = 0u;
-    s_session.image.reserved         = 0u;
+    s_session.image = (ProtoOtaImageBegin_t){0};
     s_session.last_rx_activity_ms    = HAL_GetTick();
     ImageStore_Reset();
 }
@@ -171,7 +160,7 @@ static void Session_DoVerify(void)
         case IMAGE_STORE_ERR_SIZE:
         case IMAGE_STORE_ERR_OFFSET:
             Session_Fail(PROTO_MSG_IMAGE_END, seq, PROTO_STATUS_ERR_SIZE,
-                         Session_NextOffset());
+                         ImageStore_NextOffset());
             break;
         case IMAGE_STORE_ERR_PROGRAM:
         default:
@@ -271,7 +260,7 @@ static void Session_HandleImageData(const ProtoFrame_t *frame)
 {
     uint32_t offset = frame->value;
     uint32_t length = (uint32_t)frame->length;
-    uint32_t expected = Session_NextOffset();
+    uint32_t expected = ImageStore_NextOffset();
     ImageStoreResult_e result;
     uint8_t status;
 
@@ -304,13 +293,13 @@ static void Session_HandleImageData(const ProtoFrame_t *frame)
     {
         s_session.last_rx_activity_ms = HAL_GetTick();
     }
-    Session_Respond(frame->msg_id, frame->seq, status, Session_NextOffset());
+    Session_Respond(frame->msg_id, frame->seq, status, ImageStore_NextOffset());
 }
 
 /* 核对首尾声明及接收长度，成功后预约整镜像复核。 */
 static void Session_HandleImageEnd(const ProtoFrame_t *frame)
 {
-    uint32_t expected = Session_NextOffset();
+    uint32_t expected = ImageStore_NextOffset();
     ProtoOtaImageEnd_t image_end;
 
     if (Session_IsOpen() == 0)
@@ -423,7 +412,7 @@ UpgradePhase_e UpgradeSession_Poll(void)
             if (PROTO_IS_RESPONSE(s_frame.msg_id) == 0u)
             {
                 Session_Send(PROTO_RESPONSE_ID(s_frame.msg_id), PROTO_STATUS_ERR_CRC16,
-                             s_frame.seq, s_session.op_id, Session_NextOffset(), 0, 0u);
+                             s_frame.seq, s_session.op_id, ImageStore_NextOffset(), 0, 0u);
             }
             return s_session.phase;
         }

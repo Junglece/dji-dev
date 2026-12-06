@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>电机测试 · C板</title>
+<style>
+:root {font:14px system-ui,"Microsoft YaHei",sans-serif;color:#e5edf6;background:#10161e;color-scheme:dark}
+* {box-sizing:border-box} body {margin:0} header, main {max-width:1320px;margin:auto;padding:18px 22px}
+header {display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #2b3744;gap:12px}
+h1 {font-size:20px;margin:0} .tools {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button,select,input {font:inherit;color:inherit;background:#1e2b39;border:1px solid #3a4b5d;border-radius:5px;padding:7px 10px}
+button {cursor:pointer} button:hover {border-color:#5bd5ee} button:disabled,input:disabled,select:disabled {opacity:.4;cursor:not-allowed}
+.primary {background:#5bd5ee;color:#07151c;border-color:#5bd5ee;font-weight:600} .danger {border-color:#a25f65;color:#ffb9bd}
+.ghost {background:transparent;color:#91a4b8} .badge {font-size:11px;padding:4px 8px;border-radius:12px;background:#293443;color:#aebed0}
+.online {background:#153d34;color:#7de1bd} .offline {background:#432b32;color:#efb2bc}
+.summary {display:flex;justify-content:space-between;align-items:center;margin:6px 0 15px} #count {color:#91a4b8}
+.grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.card {background:#16212d;border:1px solid #2b3744;border-radius:8px;overflow:hidden}
+.card-head {display:flex;justify-content:space-between;align-items:center;padding:11px 13px;border-bottom:1px solid #2b3744}
+.card-body {padding:12px} .measurements {display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.measurements label {font-size:11px;color:#91a4b8} .measurements b {display:block;font:17px Consolas,monospace;color:#e5edf6;margin-top:5px}
+small,.unit {font-size:11px;color:#91a4b8} .target-row {display:flex;gap:6px;align-items:center;margin:13px 0 10px}
+.target {min-width:0;flex:1;width:80px;font:14px Consolas,monospace} .target-row button,.target-row select {padding:7px;font-size:12px}
+.section-title {font-size:11px;color:#a9c0d6;margin:12px 0 6px} .pid-grid {display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.pid-grid label {font-size:11px;color:#91a4b8} .pid-grid input {width:100%;margin-top:4px;padding:6px;font:12px Consolas,monospace}
+#message {color:#ffc0bd;min-height:18px;font-size:12px} #empty {padding:50px;text-align:center;color:#91a4b8;border:1px dashed #3a4b5d;border-radius:8px}
+.notice {color:#d6b88f;font-size:12px;margin:17px 0} details {border-top:1px solid #2b3744;padding-top:12px;color:#91a4b8;font-size:12px}
+#log {white-space:pre-wrap;max-height:150px;overflow:auto;font:11px/1.7 Consolas,monospace} #stats {margin-left:12px}
+dialog {border:1px solid #3a4b5d;border-radius:10px;background:#16212d;color:#e5edf6;width:340px;padding:22px}
+dialog::backdrop {background:#0009} dialog h2 {font-size:18px;margin:0 0 18px} .form-row {display:block;font-size:12px;color:#91a4b8;margin:12px 0}
+.form-row select {display:block;width:100%;margin-top:6px} .dialog-actions {display:flex;justify-content:flex-end;gap:8px;margin-top:22px}
+@media(max-width:1100px){.grid {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){header {flex-direction:column;align-items:start}.grid {grid-template-columns:1fr}header,main {padding:15px}}
+</style>
+<header><h1>电机测试</h1><div class="tools"><span id="connection" class="badge">未连接</span><button id="connect" class="primary">连接串口</button><button id="stopAll" class="danger" disabled>全部停止</button></div></header>
+<main><div class="summary"><strong id="count">0 / 8</strong><button id="add" class="primary" disabled>＋ 添加电机</button></div>
+<div id="message" role="status" aria-live="polite"></div><div id="motors" class="grid"></div><div id="empty">尚未添加电机</div>
+<div class="notice">断开连接后继续运行 · 掉电清空 RAM 参数与目标</div><details><summary>记录 <span id="stats"></span></summary><pre id="log"></pre></details></main>
+<dialog id="addDialog"><h2>添加电机</h2><label class="form-row">型号<select id="model"><option value="0">M3508 + C620</option><option value="2">M2006 + C610</option><option value="1">GM6020</option></select></label>
+<label class="form-row">ID<select id="motorId"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+<label class="form-row">控制方式<select id="mode"><option value="1">速度</option><option value="2" disabled>单圈位置</option></select></label>
+<div class="dialog-actions"><button id="cancelAdd">取消</button><button id="confirmAdd" class="primary">添加</button></div></dialog>
+<script>
+
+
+
+
+'use strict';
+const $=id=>document.getElementById(id), names=['M3508','GM6020','M2006'], SIGNATURE=0x3153544d;
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+// 通用信封CRC16/CCITT-FALSE，不对字节流作文本转换。
+function crc16(bytes){let crc=65535;for(const b of bytes){crc^=b<<8;for(let i=0;i<8;i++)crc=((crc<<1)^((crc&32768)?0x1021:0))&65535;}return crc;}
+// 显式小端编码16B信封和CRC尾，不发送JavaScript对象布局。
+function buildFrame(msg,seq,payload=new Uint8Array()){
+ const out=new Uint8Array(18+payload.length),v=new DataView(out.buffer);v.setUint16(0,0x5aa5,true);out[2]=msg;v.setUint16(4,seq,true);v.setUint16(6,payload.length,true);out.set(payload,16);v.setUint16(out.length-2,crc16(out.subarray(0,-2)),true);return out;
+}
+// 串口可能分片或粘包：保留未完成字节，校验长度/CRC后按seq分发。
+class Parser{
+ constructor(onFrame){this.bytes=[];this.onFrame=onFrame;this.errors=0;}
+ push(chunk){this.bytes.push(...chunk);while(this.bytes.length>=2){if(this.bytes[0]!==0xa5||this.bytes[1]!==0x5a){this.bytes.shift();continue;}if(this.bytes.length<16)return;const size=this.bytes[6]|this.bytes[7]<<8;if(size>1024){this.errors++;this.bytes.shift();continue;}if(this.bytes.length<size+18)return;const raw=Uint8Array.from(this.bytes.slice(0,size+18)),v=new DataView(raw.buffer);if(crc16(raw.subarray(0,-2))!==v.getUint16(raw.length-2,true)){this.errors++;this.bytes.shift();continue;}this.bytes.splice(0,size+18);this.onFrame({msg:raw[2],status:raw[3],seq:v.getUint16(4,true),value:v.getUint32(12,true),payload:raw.slice(16,-2)});}}
+}
+// 命令头四字节；有限浮点按IEEE754小端编码，范围由输入和板端各自核对。
+function command(op,model=0,id=0,mode=0,values=[]){const p=new Uint8Array(4+values.length*4),v=new DataView(p.buffer);p.set([op,model,id,mode]);values.forEach((x,i)=>{if(!Number.isFinite(x))throw Error('数值必须有限');v.setFloat32(4+i*4,x,true);});return p;}
+// 只接收状态v2：两页各四槽；bit2描述业务启动，非瞬时物理转速。
+function decodeState(p){if(p.length!==88||p[0]!==2||p[1]>1||p[3])throw Error('状态格式不符');const v=new DataView(p.buffer,p.byteOffset,p.byteLength),entries=[];for(let i=0;i<4;i++){const o=8+i*20,slot=p[o];if(slot!==p[1]*4+i||p[o+1]>2||v.getUint16(o+18,true)||(p[o+3]&240))throw Error('状态字段非法');entries.push({slot,model:p[o+1],mode:p[o+2],flags:p[o+3],target:v.getFloat32(o+4,true),speed:v.getFloat32(o+8,true),position:v.getFloat32(o+12,true),age:v.getUint16(o+16,true)});}return{page:p[1],mask:p[2],timestamp:v.getUint32(4,true),entries};}
+window.MotorTestCodec={crc16,buildFrame,Parser,command,decodeState};
+// Every connection owns its reader, parser, requests and polling lifetime.
+class SerialSession {
+    constructor(port, onLost) {
+        this.port = port;
+        this.onLost = onLost;
+        this.closed = false;
+        this.sequence = 0;
+        this.pending = new Map();
+        this.writeChain = Promise.resolve();
+        this.commandChain = Promise.resolve();
+        this.rxBytes = 0;
+        this.txBytes = 0;
+        this.parser = new Parser(frame => {
+            const request = this.pending.get(frame.seq);
+            if (!request || frame.msg !== (request.msg | 128)) return;
+            this.pending.delete(frame.seq);
+            clearTimeout(request.timer);
+            request.resolve(frame);
+        });
+    }
+
+    async open() {
+        await this.port.open({ baudRate: 921600, dataBits: 8, stopBits: 1,
+            parity: 'none', flowControl: 'none', bufferSize: 16384 });
+        await this.port.setSignals({ dataTerminalReady: false, requestToSend: false });
+        this.writer = this.port.writable.getWriter();
+        this.reader = this.port.readable.getReader();
+        this.readTask = this.readLoop();
+    }
+
+    async readLoop() {
+        const reader = this.reader;
+        try {
+            while (!this.closed) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                if (value) {
+                    this.rxBytes += value.length;
+                    this.parser.push(value);
+                }
+            }
+            if (!this.closed) throw Error('串口接收已中断');
+        } catch (error) {
+            if (!this.closed) this.onLost(this, error);
+        } finally {
+            reader.releaseLock();
+        }
+    }
+
+    request(msg, payload = new Uint8Array()) {
+        if (this.closed || !this.writer) return Promise.reject(Error('串口未连接'));
+        do { this.sequence = (this.sequence + 1) & 65535; }
+        while (this.pending.has(this.sequence));
+        const seq = this.sequence;
+        const raw = buildFrame(msg, seq, payload);
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                this.pending.delete(seq);
+                reject(Error('应答超时，请读取板端状态确认是否已执行'));
+            }, 1000);
+            this.pending.set(seq, { msg, resolve, reject, timer });
+            this.writeChain = this.writeChain.then(async () => {
+                if (this.closed) throw Error('连接已关闭');
+                await this.writer.write(raw);
+                this.txBytes += raw.length;
+            }).catch(error => {
+                const request = this.pending.get(seq);
+                if (request) {
+                    clearTimeout(request.timer);
+                    this.pending.delete(seq);
+                    request.reject(error);
+                }
+            });
+        });
+    }
+
+    command(payload) {
+        const task = this.commandChain.then(async () => check(await this.request(0x52, payload)));
+        this.commandChain = task.catch(() => {});
+        return task;
+    }
+
+//     关闭只释放主机会话，不发送电机停止，板端继续其RAM目标。
+    close() {
+        if (this.closeTask) return this.closeTask;
+        this.closed = true;
+        for (const request of this.pending.values()) {
+            clearTimeout(request.timer);
+            request.reject(Error('连接已关闭，板端目标保持'));
+        }
+        this.pending.clear();
+        this.closeTask = (async () => {
+            if (this.reader) {
+                try { await this.reader.cancel(); } catch {}
+                try { await this.readTask; } catch {}
+            }
+            try { await this.writeChain; } catch {}
+            if (this.writer) this.writer.releaseLock();
+            try { await this.port.close(); } catch {}
+        })();
+        return this.closeTask;
+    }
+}
+
+function check(frame) {
+    if (frame.value !== SIGNATURE) throw Error('请先烧入 motor_test APP');
+    if (frame.status) throw Error(({ 3: '请求长度错误', 4: '电机离线或板端未就绪',
+        5: '数值越界', 8: 'ID 已占用' })[frame.status] || `板端错误 ${frame.status}`);
+    return frame.payload;
+}
+
+let session = null;
+let savedPort = null;
+let phase = 'idle';
+let lastTick = null;
+let lastTickChange = 0;
+let allMotorsBusy = false;
+const cards = new Map();
+
+function log(text) {
+    const lines = ($('log').textContent + '\n' + new Date().toLocaleTimeString() + ' ' + text).trim().split('\n');
+    $('log').textContent = lines.slice(-60).join('\n');
+}
+function message(text = '', bad = true) {
+    $('message').textContent = text;
+    $('message').style.color = bad ? '#ffc0bd' : '#7de1bd';
+}
+function ready() { return phase === 'ready' && session && !session.closed; }
+// 全局按钮由所有条目的板端启动状态推导，不单独缓存全局开关。
+function refreshButtons() {
+    const active = !!ready();
+    $('connect').disabled = phase === 'opening' || phase === 'closing';
+    $('connect').textContent = ({ opening: '连接中', closing: '断开中' })[phase] ||
+        (active ? '断开串口' : '连接串口');
+    $('add').disabled = !active;
+    const anyRunning = [...cards.values()].some(card => card.entry.flags & 4);
+    const canStart = [...cards.values()].some(card => card.entry.flags & 2);
+    $('stopAll').textContent = anyRunning ? '全部停止' : '全部开启';
+    $('stopAll').disabled = !active || !cards.size || allMotorsBusy || (!anyRunning && !canStart);
+    $('connection').textContent = ({ idle: '未连接', opening: '连接中', ready: '已连接', closing: '断开中' })[phase];
+    $('connection').className = 'badge' + (active ? ' online' : '');
+    $('count').textContent = `${cards.size} / 8`;
+    $('empty').hidden = cards.size !== 0;
+    for (const card of cards.values()) updateCard(card);
+}
+async function disconnect() {
+    const previous = session;
+    session = null;
+    phase = 'closing';
+    refreshButtons();
+    if (previous) await previous.close();
+    phase = 'idle';
+    refreshButtons();
+    log('串口断开，目标保持');
+}
+async function lost(owner, error) {
+    if (session !== owner) return;
+    message(error.message);
+    log(error.message);
+    await disconnect();
+}
+async function connect() {
+    if (phase !== 'idle') return;
+    phase = 'opening';
+    refreshButtons();
+    message();
+    try {
+        if (!navigator.serial) throw Error('请使用支持 Web Serial 的桌面 Edge 或 Chrome');
+        const port = savedPort || await navigator.serial.requestPort();
+        const opened = new SerialSession(port, lost);
+        session = opened;
+        await opened.open();
+        if (session !== opened || opened.closed) return;
+        const ping = await opened.request(3);
+        if (ping.status) throw Error('PING 失败');
+        const states = [];
+        for (let page = 0; page < 2; page++)
+            states.push(decodeState(check(await opened.request(0x53, new Uint8Array([page])))));
+        if (session !== opened || opened.closed) return;
+        for (const card of cards.values()) card.element.remove();
+        cards.clear();
+        lastTick = null;
+        lastTickChange = performance.now();
+        phase = 'ready';
+        savedPort = port;
+        for (const state of states) acceptState(state);
+        refreshButtons();
+        log('已连接 motor_test');
+        void poll(opened);
+    } catch (error) {
+        message(error.message);
+        log(error.message);
+        await disconnect();
+    }
+}
+async function poll(owner) {
+    while (session === owner && ready()) {
+        const start = performance.now();
+        try {
+            for (let page = 0; page < 2; page++) {
+                const state = decodeState(check(await owner.request(0x53, new Uint8Array([page]))));
+                if (session !== owner || !ready()) return;
+                acceptState(state);
+            }
+        } catch (error) {
+            if (session === owner) await lost(owner, error);
+            return;
+        }
+        await sleep(Math.max(0, 10 - (performance.now() - start)));
+    }
+}
+
+function acceptState(state) {
+    const now = performance.now();
+    if (lastTick !== state.timestamp) { lastTick = state.timestamp; lastTickChange = now; }
+    for (const [slot, card] of cards) {
+        if (!(state.mask & (1 << slot))) { card.element.remove(); cards.delete(slot); }
+    }
+    for (const entry of state.entries) {
+        if (!(entry.flags & 1)) continue;
+        let card = cards.get(entry.slot);
+        if (card && (card.entry.model !== entry.model || card.entry.mode !== entry.mode)) {
+            card.element.remove(); cards.delete(entry.slot); card = null;
+        }
+        if (!card) {
+            card = makeCard(entry);
+            cards.set(entry.slot, card);
+            void loadConfig(card).catch(error => message(error.message));
+        }
+        card.entry = entry;
+        card.received = now;
+        updateCard(card);
+    }
+    refreshButtons();
+}
+function valueText(value) { return Number.isFinite(value) ? value.toFixed(3) : '—'; }
+function updateCard(card) {
+    const entry = card.entry;
+    const el = card.element;
+    const fresh = ready() && performance.now() - card.received < 300 && performance.now() - lastTickChange < 300;
+    const online = fresh && !!(entry.flags & 2);
+    const state = el.querySelector('.state');
+    state.textContent = !fresh ? '未刷新' : online ? '在线' : '离线';
+    state.className = 'badge state ' + (online ? 'online' : fresh ? 'offline' : '');
+    el.querySelector('.target-value').textContent = valueText(entry.target);
+    el.querySelector('.speed-value').textContent = entry.flags & 8 ? valueText(entry.speed) : '—';
+    el.querySelector('.position-value').textContent = entry.flags & 8 ? valueText(entry.position) : '—';
+    for (const input of el.querySelectorAll('.edit')) input.disabled = !online || !card.configLoaded;
+    const startStop = el.querySelector('.stop');
+    startStop.textContent = entry.flags & 4 ? '停止' : '启动';
+    startStop.disabled = !ready() || card.actionBusy || allMotorsBusy || (!(entry.flags & 4) && !online);
+    el.querySelector('.remove').disabled = !ready() || card.actionBusy || allMotorsBusy;
+}
+function pidSection(title, kind) {
+    return `<div class="section-title">${title}</div><div class="pid-grid" data-pid="${kind}">` +
+        ['Kp', 'Ki', 'Kd'].map((label, index) =>
+            `<label>${label}<input class="edit" aria-label="${title} ${label}" type="number" min="0" step="0.01" data-field="${index}"></label>`).join('') + '</div>';
+}
+// 合并同一输入事件；旧连接或已移除卡片的定时器不得发送命令。
+function queueEdit(card, key, action) {
+    const owner = session;
+    clearTimeout(card.timers.get(key));
+    card.timers.set(key, setTimeout(async () => {
+        card.timers.delete(key);
+        if (!ready() || session !== owner || cards.get(card.entry.slot) !== card) return;
+        try { await action(); message('', false); }
+        catch (error) { message(error.message); log(error.message); }
+    }, 10));
+}
+function makeCard(entry) {
+    const el = document.createElement('article');
+    el.className = 'card';
+    el.dataset.slot = entry.slot;
+    const id = entry.slot % 4 + 1;
+    const position = entry.mode === 2;
+    const unit = position ? 'rad' : 'rad/s';
+    el.innerHTML = `<div class="card-head"><strong>${names[entry.model]} · ${id}</strong><span class="badge state">读取中</span></div>
+        <div class="card-body"><div class="measurements">
+        <label>目标 <small>${unit}</small><b class="target-value">—</b></label>
+        <label>转速 <small>rad/s</small><b class="speed-value">—</b></label>
+        <label>位置 <small>rad</small><b class="position-value">—</b></label></div>
+        <div class="target-row"><input class="edit target" type="number" step="1" aria-label="目标 ${unit}" value="${entry.target}">
+        ${entry.model === 1 ? `<select class="edit motor-mode" aria-label="控制方式"><option value="1" ${!position ? 'selected' : ''}>速度</option><option value="2" ${position ? 'selected' : ''}>位置</option></select>` : '<span class="unit">rad/s</span>'}
+        <button class="stop danger">停止</button><button class="remove ghost">移除</button></div>
+        ${pidSection('速度 PID', 4)}${position ? pidSection('位置 PID', 5) : ''}</div>`;
+    const card = { element: el, entry, received: 0, configLoaded: false, actionBusy: false, timers: new Map() };
+    $('motors').append(el);
+    const target = el.querySelector('.target');
+    const submitTarget = async () => {
+        const value = Number(target.value);
+        const maximum = entry.model === 1 ? 20 : 900;
+        if (!target.value.trim() || !Number.isFinite(value) ||
+            (position ? value < 0 || value >= Math.PI * 2 : Math.abs(value) > maximum))
+            throw Error(position ? '位置范围 [0, 2π) rad' : `速度范围 ±${maximum} rad/s`);
+        await session.command(command(3, entry.model, id, 0, [value]));
+    };
+    target.oninput = () => queueEdit(card, 'target', submitTarget);
+    target.onchange = () => queueEdit(card, 'target', submitTarget);
+    target.onkeydown = event => {
+        if (event.key === 'Enter') { event.preventDefault(); queueEdit(card, 'target', submitTarget); }
+    };
+    for (const kind of [4, 5]) {
+        const inputs = [...el.querySelectorAll(`[data-pid="${kind}"] input`)];
+        const submitPid = async () => {
+            const values = inputs.map(input => Number(input.value));
+            const maximum = kind === 4 ? [50, 20, 5] : [1000, 1000, 100];
+            if (inputs.some(input => !input.value.trim()) ||
+                values.some((value, index) => !Number.isFinite(value) || value < 0 || value > maximum[index]))
+                throw Error('PID 超出范围');
+            await session.command(command(kind, entry.model, id, 0, [...values, 0]));
+        };
+        for (const input of inputs) {
+            input.oninput = () => queueEdit(card, 'pid' + kind, submitPid);
+            input.onchange = () => queueEdit(card, 'pid' + kind, submitPid);
+        }
+    }
+    el.querySelector('.stop').onclick = async () => {
+        if (!ready() || card.actionBusy || allMotorsBusy) return;
+        const owner = session;
+        card.actionBusy = true;
+        updateCard(card);
+        for (const timer of card.timers.values()) clearTimeout(timer);
+        card.timers.clear();
+        try {
+            await owner.command(command(card.entry.flags & 4 ? 6 : 9, entry.model, id));
+            await refreshMotorStates(owner);
+            message('', false);
+        }
+        catch (error) { message(error.message); }
+        finally { card.actionBusy = false; refreshButtons(); }
+    };
+    el.querySelector('.remove').onclick = async () => {
+        try { await session.command(command(2, entry.model, id)); }
+        catch (error) { message(error.message); }
+    };
+    const mode = el.querySelector('.motor-mode');
+    if (mode) mode.onchange = async () => {
+        try { await session.command(command(8, entry.model, id, Number(mode.value))); }
+        catch (error) { mode.value = String(entry.mode); message(error.message); }
+    };
+    return card;
+}
+// 板端增益是参数真源；只填当前卡片，避免旧会话回包覆盖新卡片。
+async function loadConfig(card) {
+    const owner = session;
+    if (!owner) return;
+    const payload = check(await owner.request(0x54, new Uint8Array([card.entry.slot])));
+    if (session !== owner || cards.get(card.entry.slot) !== card) return;
+    if (![40, 44].includes(payload.length) || payload[0] !== 1 || payload[1] !== card.entry.slot ||
+        payload[2] !== card.entry.model || payload[3] !== card.entry.mode) throw Error('参数格式不符');
+    const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+    for (const kind of [4, 5]) {
+        card.element.querySelectorAll(`[data-pid="${kind}"] input`).forEach((input, index) => {
+            input.value = Number(view.getFloat32((kind === 4 ? 4 : 20) + index * 4, true).toPrecision(7)).toString();
+        });
+    }
+    card.configLoaded = true;
+    updateCard(card);
+}
+function openAdd() { if (ready()) $('addDialog').showModal(); }
+$('connect').onclick = () => ready() ? disconnect() : connect();
+$('add').onclick = openAdd;
+$('cancelAdd').onclick = () => $('addDialog').close();
+$('model').onchange = () => {
+    $('mode').options[1].disabled = $('model').value !== '1';
+    if ($('model').value !== '1') $('mode').value = '1';
+};
+$('confirmAdd').onclick = async () => {
+    if (!ready()) return;
+    const model = Number($('model').value), id = Number($('motorId').value), mode = Number($('mode').value);
+    if (cards.has((model === 1 ? 4 : 0) + id - 1)) { message('ID 已占用'); return; }
+    $('confirmAdd').disabled = true;
+    try {
+        await session.command(command(1, model, id, mode));
+        $('addDialog').close();
+        message('', false);
+    } catch (error) { message(error.message); }
+    finally { $('confirmAdd').disabled = false; }
+};
+$('stopAll').onclick = async () => {
+    if (!ready() || !cards.size || allMotorsBusy) return;
+    const owner = session;
+    const operation = [...cards.values()].some(card => card.entry.flags & 4) ? 7 : 10;
+    allMotorsBusy = true;
+    refreshButtons();
+    for (const card of cards.values()) {
+        for (const timer of card.timers.values()) clearTimeout(timer);
+        card.timers.clear();
+    }
+    try {
+        await owner.command(command(operation));
+        await refreshMotorStates(owner);
+        message('', false);
+    }
+    catch (error) { message(error.message); }
+    finally { allMotorsBusy = false; refreshButtons(); }
+};
+// 操作ACK后重新读取板端状态，按钮只反映实际已应用的结果。
+async function refreshMotorStates(owner) {
+    for (let page = 0; page < 2; page++) {
+        const state = decodeState(check(await owner.request(0x53, new Uint8Array([page]))));
+        if (session !== owner || !ready()) return;
+        acceptState(state);
+    }
+}
+setInterval(() => {
+    refreshButtons();
+    if (session) $('stats').textContent = `RX ${session.rxBytes}B · TX ${session.txBytes}B · CRC ${session.parser.errors}`;
+}, 100);
+if (!navigator.serial) message('请使用桌面 Edge 或 Chrome');
+
+</script>
+</html>

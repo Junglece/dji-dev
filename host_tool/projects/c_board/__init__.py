@@ -21,8 +21,8 @@ if not os.path.isfile(os.path.join(FIRMWARE_REPO, "shared", "protocol", "protoco
 
 # 升级文件（GUI 的"选择 .bin"从这里开始找；不存在的路径只当提示，不是运行依赖）
 APPS = {
-    "APP": os.path.join(FIRMWARE_REPO, "firmware", "infantry_gimbal", "MDK-ARM",
-                        "RM_F407_Infantry_Gimbal", "RM_F407_Infantry_Gimbal.bin"),
+    "APP": os.path.join(FIRMWARE_REPO, "firmware", "generic_omni_infantry_gimbal", "MDK-ARM",
+                        "RM_F407_Generic_Omni_Infantry_Gimbal", "RM_F407_Generic_Omni_Infantry_Gimbal.bin"),
     "Bootloader": os.path.join(FIRMWARE_REPO, "firmware", "bootloader", "MDK-ARM",
                                "RM_F407_Bootloader", "RM_F407_Bootloader.bin"),
 }

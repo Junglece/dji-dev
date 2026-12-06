@@ -70,8 +70,7 @@ void ServiceTimebase1kHz_Wait(uint32_t *now_us, uint32_t *dt_us)
 /* 一拍业务执行后只记录耗时，不在控制路径扫描任务栈。 */
 void ServiceTimebase1kHz_EndPeriod(uint32_t started_us)
 {
-    uint32_t exec_us;
-    exec_us = SystemTimebase_NowUs() - started_us;
+    uint32_t exec_us = SystemTimebase_NowUs() - started_us;
     s_diag.last_exec_us = exec_us;
     if (exec_us > s_diag.max_exec_us)
         s_diag.max_exec_us = exec_us;

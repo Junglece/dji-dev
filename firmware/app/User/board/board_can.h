@@ -4,6 +4,9 @@
 
 #include <stdint.h>
 
+/* Zero-based software port indices for physical CAN1 and CAN2. */
+enum { CAN_BUS_1, CAN_BUS_2, CAN_BUS_COUNT };
+
 /* 标准数据帧的完整副本；sequence由本总线同ID每次接收递增。 */
 typedef struct
 {

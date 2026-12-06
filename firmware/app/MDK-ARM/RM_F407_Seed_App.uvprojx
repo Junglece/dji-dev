@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32F407xx</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../../../shared/codec;../../../shared/boot_contract;../../../shared/protocol;../User/board;../User/host;../User/device/bmi088;../User/device/dji_motor;../User/system;../User/service;../../../shared;../User</IncludePath>
+              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../../../shared/codec;../../../shared/boot_contract;../../../shared/protocol;../User/board;../User/host;../User/device/bmi088;../User/device/dji_motor;../User/system;../User/service;../../../shared;../User;..\User\device\bmi088;..\User\device\button;..\User\device\dbus;..\User\device\dji_motor;..\User\device\led;..\User\device\referee;..\User\device\video_input</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -358,7 +358,7 @@
               <MiscControls></MiscControls>
               <Define></Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;..\..\..\shared\codec;..\..\..\shared\boot_contract;..\..\..\shared\protocol;..\User\board;..\User\host;..\User\device\bmi088;..\User\device\dji_motor;..\User\system;..\User\service;..\..\..\shared;..\User</IncludePath>
+              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;..\..\..\shared\codec;..\..\..\shared\boot_contract;..\..\..\shared\protocol;..\User\board;..\User\host;..\User\device\bmi088;..\User\device\dji_motor;..\User\system;..\User\service;..\..\..\shared;..\User;..\User\device\button;..\User\device\dbus;..\User\device\led;..\User\device\referee;..\User\device\video_input</IncludePath>
             </VariousControls>
           </Aads>
           <LDads>
@@ -767,29 +767,9 @@
           <GroupName>User/device/dji_motor</GroupName>
           <Files>
             <File>
-              <FileName>validate_dji_motor.c</FileName>
+              <FileName>dji_motor.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\User\device\dji_motor\validate_dji_motor.c</FilePath>
-            </File>
-            <File>
-              <FileName>control_dji_motor.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\User\device\dji_motor\control_dji_motor.c</FilePath>
-            </File>
-            <File>
-              <FileName>control_pid.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\User\device\dji_motor\control_pid.c</FilePath>
-            </File>
-            <File>
-              <FileName>power_dji_motor.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\User\device\dji_motor\power_dji_motor.c</FilePath>
-            </File>
-            <File>
-              <FileName>transport_dji_motor.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\User\device\dji_motor\transport_dji_motor.c</FilePath>
+              <FilePath>..\User\device\dji_motor\dji_motor.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -832,9 +812,15 @@
           <GroupName>User/device/referee</GroupName>
           <Files>
             <File>
-              <FileName>referee.c</FileName>
+              <FileName>referee_link.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\User\device\referee\referee.c</FilePath>
+              <FilePath>..\User\device\referee\referee_link.c</FilePath>
+            </File>
+
+            <File>
+              <FileName>referee_graphics.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\device\referee\referee_graphics.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -885,6 +871,26 @@
         </Group>
         <Group>
           <GroupName>::CMSIS</GroupName>
+        </Group>
+        <Group>
+          <GroupName>User/device/video_input</GroupName>
+          <Files>
+            <File>
+              <FileName>video_input.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\device\video_input\video_input.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>User/device/dm_motor</GroupName>
+          <Files>
+            <File>
+              <FileName>transport_dm_motor.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\device\dm_motor\transport_dm_motor.c</FilePath>
+            </File>
+          </Files>
         </Group>
       </Groups>
     </Target>

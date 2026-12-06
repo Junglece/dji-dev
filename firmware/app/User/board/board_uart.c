@@ -31,6 +31,9 @@ typedef struct
 } UartRx_t;
 
 static UartRx_t s_rx_ports[BOARD_UART_COUNT];
+/* DMA完成前缓冲不可改写；与UART1主机FIFO完全独立。 */
+static uint8_t s_frame_tx_bytes[UART_FRAME_TX_MAX_BYTES];
+static volatile UartFrameTxState_e s_frame_tx_state;
 
 /* 逻辑编号只选择本板固定上下文，不动态登记或分配接收端口。 */
 static UartRx_t *UartRx_Port(BoardUartId_e id)
@@ -88,6 +91,13 @@ int UartRx_Recover(BoardUartId_e id)
     UartRx_t *port = UartRx_Port(id);
     int reset_parser = 0;
     if (port == 0) return 0;
+    /* HAL错误可能只结束UART而留下RX DMA忙；先在临界区外同步结束旧接收。 */
+    if ((port->private_restart || port->private_retry) &&
+        HAL_UART_AbortReceive(s_uart_handles[id]) != HAL_OK)
+    {
+        ++port->private_diag.start_failures;
+        return 0;
+    }
     /* 游标复位到HAL武装结束不可被UART/DMA错误ISR插入，避免留下孤立IDLE中断。 */
     taskENTER_CRITICAL();
     if (port->private_restart != 0u)
@@ -205,6 +215,10 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
     UartRx_t *port = UartRx_Find(huart);
+    /* DMA错误可同时结束TX/RX；普通RX错误不能误报仍在进行的发送。 */
+    if (huart == &huart6 && s_frame_tx_state == UART_FRAME_TX_BUSY &&
+        huart->gState == HAL_UART_STATE_READY)
+        s_frame_tx_state = UART_FRAME_TX_ERROR;
     if (port != 0)
     {
         port->private_diag.hal_errors += 1u;
@@ -350,3 +364,34 @@ void UartTx_GetDiagnostics(UartTxDiag_t *out)
     out->task_stack_free_words = s_task ? (uint32_t)uxTaskGetStackHighWaterMark(s_task) : 0u;
 }
 
+
+/* USART6唯一整帧提交者调用；HAL忙/错误不接纳，不增加队列或发送任务。 */
+int UartFrameTx_Submit(BoardUartId_e id, const uint8_t *bytes, uint16_t length)
+{
+    HAL_StatusTypeDef status;
+    if (id != BOARD_UART_6 || !bytes || !length || length > sizeof(s_frame_tx_bytes) ||
+        s_frame_tx_state == UART_FRAME_TX_BUSY) return 0;
+    /* 错误后复用缓冲之前，必须确认旧DMA不再读取它；不在ISR或临界区等待。 */
+    if (s_frame_tx_state == UART_FRAME_TX_ERROR && HAL_UART_AbortTransmit(&huart6) != HAL_OK)
+        return 0;
+    taskENTER_CRITICAL();
+    memcpy(s_frame_tx_bytes, bytes, length);
+    s_frame_tx_state = UART_FRAME_TX_BUSY;
+    status = HAL_UART_Transmit_DMA(&huart6, s_frame_tx_bytes, length);
+    if (status != HAL_OK) s_frame_tx_state = UART_FRAME_TX_ERROR;
+    taskEXIT_CRITICAL();
+    return status == HAL_OK;
+}
+
+/* 按逻辑端点取得整帧发送状态，不泄露HAL句柄。 */
+UartFrameTxState_e UartFrameTx_GetState(BoardUartId_e id)
+{
+    return id == BOARD_UART_6 ? s_frame_tx_state : UART_FRAME_TX_ERROR;
+}
+
+/* HAL在UART TC后调用；此后才允许覆盖静态发送缓冲。 */
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *uart)
+{
+    if (uart == &huart6 && s_frame_tx_state == UART_FRAME_TX_BUSY)
+        s_frame_tx_state = UART_FRAME_TX_COMPLETE;
+}

@@ -65,7 +65,7 @@ static void HostRequests_HandleStatusQuery(const ProtoFrame_t *frame)
 
     HostLink_GetDiagnostics(&link);
     ServiceTimebase1kHz_GetDiagnostics(&tick);
-    Can_GetBusDiag(2u, &can);
+    Can_GetBusDiag(CAN_BUS_2, &can);
 
     (void)memset(&status, 0, sizeof(status)); /* 未填的协议保留字段保持0。 */
     status.uptime_ms = SystemTimebase_NowMs();

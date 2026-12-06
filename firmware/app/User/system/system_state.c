@@ -21,10 +21,8 @@ int SystemState_Init(void)
 /* 复制最新状态；任何消费者读取都不会清空队列。 */
 int SystemState_Get(SystemState_t *out)
 {
-    SystemPhase_e phase;
-    if (!s_queue || !out || xQueuePeek(s_queue, &phase, 0u) != pdPASS) return 0;
-    out->phase = phase;
-    out->output_enabled = (uint8_t)(phase == SYSTEM_PHASE_ACTIVE);
+    if (!s_queue || !out || xQueuePeek(s_queue, &out->phase, 0u) != pdPASS) return 0;
+    out->output_enabled = (uint8_t)(out->phase == SYSTEM_PHASE_ACTIVE);
     return 1;
 }
 

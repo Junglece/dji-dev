@@ -58,6 +58,7 @@
 #define PROTO_MSG_DEBUG_READ    0x49u     /* 按稳定变量 ID 读最新值 */
 #define PROTO_MSG_DEBUG_WRITE   0x4Au     /* 按 ID 经所有者修改 RAM 参数 */
 #define PROTO_MSG_DEBUG_STREAM  0x4Bu     /* 配置选定变量流；0xCB 的空载荷是 ACK */
+/* 0x4C is reserved for the retired Generic Omni Gimbal capture protocol. */
 #define PROTO_MSG_MOTOR_BENCH_QUERY 0x50u     /* 保留旧台架 ID/布局；当前 APP 不实现 */
 #define PROTO_MSG_ACTUATOR_TELEMETRY 0x51u    /* 保留旧遥测 ID/布局；当前 APP 不实现 */
 

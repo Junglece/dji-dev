@@ -8,8 +8,8 @@
 #include <string.h>
 
 /* 每路固定容量；所有队列在调度器前创建，ISR只认领已有条目。 */
-#define CAN_PORT_RX_SLOTS 16u
-#define CAN_PORT_TX_SLOTS 4u
+#define CAN_PORT_RX_SLOTS 24u
+#define CAN_PORT_TX_SLOTS 14u
 
 /* RX/TX均为同一种长度1槽；数组分开，容量及版本仍各自独立。 */
 typedef struct
@@ -57,7 +57,7 @@ typedef struct
 } CanPort_t;
 
 /* 两路各自保存ID与队列，共用一个发送任务。 */
-static CanPort_t s_can1_port, s_can2_port;
+static CanPort_t s_ports[CAN_BUS_COUNT];
 
 /* ---- 私有端口：初始化、最新值收发与诊断 ---- */
 
@@ -315,9 +315,9 @@ static void CanPort_OnErrorFromISR(CanPort_t *port)
 static CanPort_t *Can_PortForHandle(const CAN_HandleTypeDef *hcan)
 {
     if (hcan && hcan->Instance == CAN1)
-        return &s_can1_port;
+        return &s_ports[CAN_BUS_1];
     if (hcan && hcan->Instance == CAN2)
-        return &s_can2_port;
+        return &s_ports[CAN_BUS_2];
     return 0;
 }
 /* 启动两路CAN后，等待通知并发送最新命令。 */
@@ -325,19 +325,18 @@ void CanTx_Task(void *argument)
 {
     TaskHandle_t task = xTaskGetCurrentTaskHandle();
     (void)argument;
-    s_can1_port.tx_task = task;
-    s_can2_port.tx_task = task;
-    (void)CanPort_Start(&s_can1_port);
-    (void)CanPort_Start(&s_can2_port);
+    unsigned bus;
+    for (bus = 0u; bus < CAN_BUS_COUNT; ++bus)
+    {
+        s_ports[bus].tx_task = task;
+        (void)CanPort_Start(&s_ports[bus]);
+    }
     for (;;)
     {
-        /* 唯一 HAL CAN 发送者；不计算 PID，不产生控制节拍。 */
-        while (CanPort_TrySendLatest(&s_can1_port))
-        {
-        }
-        while (CanPort_TrySendLatest(&s_can2_port))
-        {
-        }
+        for (bus = 0u; bus < CAN_BUS_COUNT; ++bus)
+            while (CanPort_TrySendLatest(&s_ports[bus]))
+            {
+            }
         (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     }
 }
@@ -345,30 +344,30 @@ void CanTx_Task(void *argument)
 int Can_SubmitTx(uint8_t bus, uint32_t std_id, const uint8_t *data, uint8_t dlc)
 {
     CanFrame_t frame;
-    if (bus < 1u || bus > 2u || !data || dlc > 8u || std_id > 0x7FFu)
+    if (bus >= CAN_BUS_COUNT || !data || dlc > 8u || std_id > 0x7FFu)
         return 0;
     memset(&frame, 0, sizeof(frame));
     frame.bus = bus;
     frame.std_id = (uint16_t)std_id;
     frame.dlc = dlc;
     memcpy(frame.data, data, dlc);
-    return CanPort_SubmitLatest(bus == 1u ? &s_can1_port : &s_can2_port, &frame);
+    return CanPort_SubmitLatest(&s_ports[bus], &frame);
 }
 /* 调度器前初始化两路端口及静态队列，不创建任务或启动硬件。 */
 int Can_Init(void)
 {
-    if (s_can1_port.handle || s_can2_port.handle)
+    if (s_ports[CAN_BUS_1].handle || s_ports[CAN_BUS_2].handle)
         return 0;
-    return CanPort_Init(&s_can1_port, &hcan1, 1u, 0u) &&
-           CanPort_Init(&s_can2_port, &hcan2, 2u, 14u);
+    return CanPort_Init(&s_ports[CAN_BUS_1], &hcan1, CAN_BUS_1, 0u) &&
+           CanPort_Init(&s_ports[CAN_BUS_2], &hcan2, CAN_BUS_2, 14u);
 }
 
 /* 不注册设备：由总线和ID取得最新原始副本。 */
 int Can_ReadLatest(uint8_t bus, uint16_t std_id, CanFrame_t *out)
 {
-    if (bus < 1u || bus > 2u)
+    if (bus >= CAN_BUS_COUNT)
         return 0;
-    return CanPort_ReadLatest(bus == 1u ? &s_can1_port : &s_can2_port, std_id, out);
+    return CanPort_ReadLatest(&s_ports[bus], std_id, out);
 }
 
 /* 软件计数在临界区复制，ESR只读一次；诊断不改变控制器或队列。 */
@@ -378,8 +377,8 @@ void Can_GetBusDiag(uint8_t bus, CanBusDiag_t *out)
     uint32_t esr;
     if (!out) return;
     memset(out, 0, sizeof(*out));
-    if (bus < 1u || bus > 2u) return;
-    port = bus == 1u ? &s_can1_port : &s_can2_port;
+    if (bus >= CAN_BUS_COUNT) return;
+    port = &s_ports[bus];
     taskENTER_CRITICAL();
     out->rx_fifo_full = port->diag.rx_fifo_full;
     out->tx_submitted = port->diag.tx_submitted;

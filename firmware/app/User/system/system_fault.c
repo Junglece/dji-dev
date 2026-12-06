@@ -19,23 +19,6 @@ static void SystemFault_Delay(void)
     }
 }
 
-/* 闪 count 次，然后长停；由调用方决定是否循环 */
-static void SystemFault_BlinkGroup(uint32_t count)
-{
-    uint32_t i;
-
-    BoardGpio_WriteActive(BOARD_GPIO_LED_RED, 0);
-    for (i = 0u; i < count; ++i)
-    {
-        BoardGpio_WriteActive(BOARD_GPIO_LED_RED, 1);
-        SystemFault_Delay();
-        BoardGpio_WriteActive(BOARD_GPIO_LED_RED, 0);
-        SystemFault_Delay();
-    }
-    SystemFault_Delay();
-    SystemFault_Delay();
-}
-
 /* 记录启动阶段，供Error_Handler显示分组灯效。 */
 void SystemFault_SetStage(SystemBootStage_e stage)
 {
@@ -47,6 +30,17 @@ void SystemFault_ReportBootFault(void)
 {
     for (;;)
     {
-        SystemFault_BlinkGroup((uint32_t)s_boot_stage);
+        uint32_t i, count = (uint32_t)s_boot_stage;
+
+        BoardGpio_WriteActive(BOARD_GPIO_LED_RED, 0);
+        for (i = 0u; i < count; ++i)
+        {
+            BoardGpio_WriteActive(BOARD_GPIO_LED_RED, 1);
+            SystemFault_Delay();
+            BoardGpio_WriteActive(BOARD_GPIO_LED_RED, 0);
+            SystemFault_Delay();
+        }
+        SystemFault_Delay();
+        SystemFault_Delay();
     }
 }

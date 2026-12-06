@@ -49,5 +49,19 @@ int UartTx_SubmitAndWait(const uint8_t *bytes, uint16_t length,
                          uint32_t submit_wait_ms, uint32_t timeout_ms);
 /* 按需复制发送计数与栈余量。 */
 void UartTx_GetDiagnostics(UartTxDiag_t *out);
+/* USART6独立整帧DMA；一次只接纳一帧，不经过主机UART1发送FIFO。 */
+#define UART_FRAME_TX_MAX_BYTES 128u
+typedef enum
+{
+    UART_FRAME_TX_IDLE = 0,
+    UART_FRAME_TX_BUSY,
+    UART_FRAME_TX_COMPLETE,
+    UART_FRAME_TX_ERROR
+} UartFrameTxState_e;
+
+/* 非阻塞复制并启动；0=未接纳。仅USART6可用，调用者负责发送频率。 */
+int UartFrameTx_Submit(BoardUartId_e id, const uint8_t *bytes, uint16_t length);
+/* COMPLETE只表示硬件发完，不代表对端收到；读取不清状态。 */
+UartFrameTxState_e UartFrameTx_GetState(BoardUartId_e id);
 #endif
 

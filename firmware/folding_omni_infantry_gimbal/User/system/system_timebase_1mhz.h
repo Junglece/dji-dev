@@ -21,4 +21,19 @@ uint32_t SystemTimebase_NowMs(void);
  * NowUs64或NowMs的调用间隔须小于71.6分钟；当前系统任务每10ms读取NowMs。 */
 uint64_t SystemTimebase_NowUs64(void);
 
+/* 每拍检查同一来源。过期后须换帧，避免微秒计数器整圈回绕时旧值复活。 */
+typedef struct
+{
+    uint32_t sample;
+    uint8_t expired;
+} SampleAge_t;
+
+static inline int SampleAge_IsFresh(SampleAge_t *last, uint32_t sample, uint32_t age_us, uint32_t timeout_us)
+{
+    if (sample != last->sample) last->expired = 0u;
+    last->sample = sample;
+    if (age_us >= timeout_us) last->expired = 1u;
+    return !last->expired;
+}
+
 #endif /* SYSTEM_TIMEBASE_1MHZ_H */

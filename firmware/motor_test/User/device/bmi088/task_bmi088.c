@@ -29,7 +29,7 @@ static volatile uint8_t s_ready;
 static uint32_t s_previous_drdy_us;
 static uint8_t s_has_previous_drdy;
 
-/* 一轮正常设备流水线：采集→融合→完成时间戳→发布，不在中途发布。 */
+/* 一轮正常设备流水线：采集→融合→沿用本轮 DRDY 时间→发布，不在中途发布。 */
 static void Bmi088_ProcessOnce(uint32_t drdy_us)
 {
     ImuOutput_t output;
@@ -58,7 +58,7 @@ static void Bmi088_ProcessOnce(uint32_t drdy_us)
     memcpy(output.gyro_body_rad_s, s_attitude.gyro_body_rad_s, sizeof(output.gyro_body_rad_s));
     Quaternion_ToEuler(output.quaternion_wxyz, output.euler_rad);
     output.attitude_flags = s_attitude.flags;
-    output.timestamp_us = SystemTimebase_NowUs();
+    output.timestamp_us = drdy_us;
     xQueueOverwrite(s_output_queue, &output);
     ++s_diagnostics.output_count;
     elapsed_us = (uint32_t)(SystemTimebase_NowUs() - started_us);

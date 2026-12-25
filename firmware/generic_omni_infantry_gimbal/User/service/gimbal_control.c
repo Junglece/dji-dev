@@ -56,7 +56,7 @@ typedef struct
     DjiMotorAddress_t motor;
     GimbalYawControl_t control; /* 目标、速度参考与活动PID参数。 */
     GimbalPidState_t speed_history, position_history;
-    uint8_t running;
+    uint8_t running, online;
 } GimbalYawState_t;
 
 typedef struct
@@ -64,7 +64,7 @@ typedef struct
     DjiMotorAddress_t motor;
     float target_signed_rad; /* 行程内-30..10度，避免跨0限位跳变。 */
     float gravity_ff_scale, gravity_ff_effort;
-    uint8_t tracking;
+    uint8_t tracking, online;
 } GimbalPitchState_t;
 
 static GimbalYawState_t s_yaw = {.motor = {0u, DJI_MOTOR_GM, 0u}}; /* CAN1，电调1 */
@@ -217,8 +217,7 @@ static float PitchControl_Step(const OperatorCommand_t *input, int aiming, float
     float feedforward = 0.0f;
     int running = output_enabled && input &&
                   (input->mode != OPERATOR_STOP) &&
-                  DjiMotor_GetState(s_pitch.motor, &state) &&
-                  (uint32_t)(SystemTimebase_NowUs() - state.rx_timestamp_us) < DJI_MOTOR_FEEDBACK_TIMEOUT_US;
+                  GimbalControl_GetPitchState(&state);
     if (running)
     {
         float absolute_target;
@@ -267,9 +266,10 @@ static float PitchControl_Step(const OperatorCommand_t *input, int aiming, float
 /* 只有有效且未过期的小电脑绝对目标才接管两轴；年龄按本拍时间计算，不续期。 */
 static int GimbalControl_AimReady(uint32_t now_us, RobotLinkAutoAimTarget_t *target)
 {
+    static SampleAge_t age;
     return RobotLink_GetAutoAimTarget(target) && target->valid &&
-           isfinite(target->yaw_rad) && isfinite(target->pitch_rad) &&
-           (uint32_t)(now_us - target->rx_timestamp_us) < GIMBAL_AIM_TIMEOUT_US;
+           SampleAge_IsFresh(&age, target->rx_timestamp_us, now_us - target->rx_timestamp_us, GIMBAL_AIM_TIMEOUT_US) &&
+           isfinite(target->yaw_rad) && isfinite(target->pitch_rad);
 }
 
 /* ===== 初始化与周期入口 ===== */
@@ -291,24 +291,23 @@ void GimbalControl_Step(uint32_t now_us, uint32_t dt_us, int output_enabled)
 {
     OperatorCommand_t input = {0};
     RobotLinkAutoAimTarget_t aim = {0};
+    static SampleAge_t imu_age;
     ImuOutput_t imu;
-    DjiMotorStateData_t yaw_state;
     GimbalYawControl_t control;
     float measured_position = 0.0f, measured_speed = 0.0f, pitch_gravity_ff;
     int running, aiming;
     if (!s_initialized) return; /* 初始化失败不控制，也不在周期内重试。 */
     (void)GimbalControl_GetYawControl(&control);
-    (void)DjiMotor_UpdateFeedback(s_yaw.motor);
-    (void)DjiMotor_UpdateFeedback(s_pitch.motor);
+    s_yaw.online = (uint8_t)DjiMotor_UpdateFeedback(s_yaw.motor);
+    s_pitch.online = (uint8_t)DjiMotor_UpdateFeedback(s_pitch.motor);
     (void)OperatorCommand_GetOutput(&input);
-    running = input.mode != OPERATOR_STOP && output_enabled &&
-        Bmi088_GetOutput(&imu) && (imu.attitude_flags & 1u) &&
-        (uint32_t)(SystemTimebase_NowUs() - imu.timestamp_us) < YAW_IMU_TIMEOUT_US &&
+    /* STOP 期间仍判龄，恢复时不能使用已过期的采样。 */
+    running = Bmi088_GetOutput(&imu) &&
+        SampleAge_IsFresh(&imu_age, imu.timestamp_us, SystemTimebase_NowUs() - imu.timestamp_us, YAW_IMU_TIMEOUT_US) &&
+        s_yaw.online && input.mode != OPERATOR_STOP && output_enabled && (imu.attitude_flags & 1u) &&
         isfinite(imu.euler_rad[2]) &&
-        isfinite(imu.gyro_body_rad_s[2]) &&
-        DjiMotor_GetState(s_yaw.motor, &yaw_state) &&
-        (uint32_t)(SystemTimebase_NowUs() - yaw_state.rx_timestamp_us) < DJI_MOTOR_FEEDBACK_TIMEOUT_US;
-    aiming = running && GimbalControl_AimReady(now_us, &aim);
+        isfinite(imu.gyro_body_rad_s[2]);
+    aiming = GimbalControl_AimReady(now_us, &aim) && running;
     if (running)
     {
         measured_position = GimbalControl_WrapAngle(YAW_IMU_DIRECTION * imu.euler_rad[2]);
@@ -377,7 +376,7 @@ int GimbalControl_GetYawControl(GimbalYawControl_t *out)
 }
 int GimbalControl_GetYawState(DjiMotorStateData_t *out)
 {
-    return s_initialized && DjiMotor_GetState(s_yaw.motor, out);
+    return s_initialized && s_yaw.online && DjiMotor_GetState(s_yaw.motor, out);
 }
 int GimbalControl_GetYawOutput(DjiMotorOutputData_t *out)
 {
@@ -385,7 +384,7 @@ int GimbalControl_GetYawOutput(DjiMotorOutputData_t *out)
 }
 int GimbalControl_GetPitchState(DjiMotorStateData_t *out)
 {
-    return s_initialized && DjiMotor_GetState(s_pitch.motor, out);
+    return s_initialized && s_pitch.online && DjiMotor_GetState(s_pitch.motor, out);
 }
 int GimbalControl_GetPitchControl(DjiMotorControlData_t *out)
 {

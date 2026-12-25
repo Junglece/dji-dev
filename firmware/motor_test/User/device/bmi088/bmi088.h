@@ -15,7 +15,7 @@ typedef struct
 /* 一份完整设备结果；原始量是芯片轴 SI，姿态是机体到世界的旋转。 */
 typedef struct
 {
-    uint32_t timestamp_us; /* 解算完成时刻，所有字段统一使用它。 */
+    uint32_t timestamp_us; /* 本轮陀螺仪 DRDY 时刻，单位 us。 */
     float gyro_sensor_rad_s[3];
     float accel_sensor_mps2[3];
     float temperature_c;

@@ -199,8 +199,9 @@ void ChassisControl_Step(uint32_t now_us, uint32_t dt_us, int output_allowed)
         enabled = 0;
         s_diag.zero_cmd_invalid++;
     }
-    else if (age_ms > CHASSIS_CMD_TIMEOUT_MS)
+    else if (age_ms >= CHASSIS_CMD_TIMEOUT_MS)
     {
+        RobotLink_ExpireCommand();
         enabled = 0;
         s_diag.zero_cmd_timeout++;
     }

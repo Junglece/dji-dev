@@ -24,6 +24,7 @@ typedef struct
     DjiMotorStateData_t state;
     DjiMotorOutputData_t output;
     PidHistory speed, position;
+    uint32_t feedback_sequence;
     uint8_t have_feedback;
 } Motor;
 
@@ -209,17 +210,19 @@ int DjiMotor_UpdateFeedback(DjiMotorAddress_t address)
     else received = 0;
     now = SystemTimebase_NowUs();
     state = motor->state;
-    online = motor->have_feedback &&
+    online = motor->output.online &&
              (uint32_t)(now - state.rx_timestamp_us) < DJI_MOTOR_FEEDBACK_TIMEOUT_US;
+    /* 超时后同一缓存帧不能在计时器回绕时恢复输出。 */
     if (!received || encoder >= COUNTS_PER_TURN ||
+        (motor->have_feedback && !motor->output.online && frame.sequence == motor->feedback_sequence) ||
         (uint32_t)(now - frame.rx_timestamp_us) >= DJI_MOTOR_FEEDBACK_TIMEOUT_US)
     {
         if (!online && motor->output.online) ResetOutput(motor, 0u);
         return online;
     }
 
-    reconnect = motor->have_feedback && (uint32_t)(frame.rx_timestamp_us - state.rx_timestamp_us) >=
-                                        DJI_MOTOR_FEEDBACK_TIMEOUT_US;
+    reconnect = motor->have_feedback && (!motor->output.online ||
+        (uint32_t)(frame.rx_timestamp_us - state.rx_timestamp_us) >= DJI_MOTOR_FEEDBACK_TIMEOUT_US);
     if (motor->have_feedback && !reconnect)
     {
         int delta = (int)encoder - state.encoder_counts;
@@ -229,6 +232,7 @@ int DjiMotor_UpdateFeedback(DjiMotorAddress_t address)
     }
     /* A long gap re-anchors the encoder without guessing motion or redefining zero. */
     if (reconnect) ResetOutput(motor, 0u);
+    motor->feedback_sequence = frame.sequence;
     state.rx_timestamp_us = frame.rx_timestamp_us;
     ++state.feedback_reads;
     state.encoder_counts = encoder;

@@ -28,6 +28,8 @@ typedef struct
 void RobotLink_Receive(void);
 /* 复制命令；首次合法帧前返回0且副本valid=0，成功不代表未超时。 */
 int RobotLink_GetCommand(RobotLinkCommand_t *out);
+/* 仅由控制任务在命令超时时调用。 */
+void RobotLink_ExpireCommand(void);
 /* 复制接收计数，读取不触发接收。 */
 void RobotLink_GetRxDiag(RobotLinkRxDiag_t *out);
 /* 控制拍末尾转发新收到的裁判信息；不执行功率/热量决策。 */

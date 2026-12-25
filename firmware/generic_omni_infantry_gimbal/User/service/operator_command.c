@@ -1,5 +1,6 @@
 /* 操作来源、通道映射和归一化集中在这里；不运行运动控制或CAN编码。 */
 #include "operator_command.h"
+#include "system_timebase_1mhz.h"
 #include "gimbal_control.h"
 #include "device/dbus/dbus.h"
 #include "FreeRTOS.h"
@@ -37,13 +38,15 @@ void OperatorCommand_Init(void)
 /* 保留原通道、方向、速率和拨杆语义；无有效操作时发布STOP。 */
 void OperatorCommand_Step(uint32_t now_us)
 {
+    static SampleAge_t remote;
     DbusOutput_t input;
     OperatorCommand_t command = {0};
     const float span = (float)(DBUS_CHANNEL_RANGE - OPERATOR_DEADBAND);
     if (Dbus_GetOutput(&input))
     {
         command.timestamp_us = input.timestamp_us;
-        command.remote_online = (uint8_t)((uint32_t)(now_us - input.timestamp_us) < DBUS_INPUT_TIMEOUT_US);
+        command.remote_online = (uint8_t)SampleAge_IsFresh(&remote, input.sequence,
+            now_us - input.timestamp_us, DBUS_INPUT_TIMEOUT_US);
         if (command.remote_online)
         {
             if (input.switch_left == DBUS_SWITCH_MIDDLE)

@@ -31,7 +31,7 @@ void Control_Task(void *argument)
         OperatorCommand_Step(now_us);
         GimbalControl_Step(now_us, dt_us, SystemState_OutputAllowed());
         RobotKinematics_Step(); /* 只发布实际角度，不改变运动目标。 */
-        ChassisCommand_Step(now_us, SystemState_OutputAllowed());
+        ChassisCommand_Step(SystemState_OutputAllowed());
         /* 全部运动模块算完后提交；重读开关，维护态不提交旧的非零输出。 */
         (void)DjiMotor_Submit(SystemState_OutputAllowed(), 0);
         FoldingArm_Step(dt_us, SystemState_OutputAllowed());

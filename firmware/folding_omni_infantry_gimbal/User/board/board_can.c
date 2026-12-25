@@ -52,6 +52,7 @@ typedef struct
     CanPortSlot_t rx[CAN_PORT_RX_SLOTS];
     CanPortSlot_t tx[CAN_PORT_TX_SLOTS];
     uint8_t tx_next_slot;
+    volatile uint8_t discard_tx; /* Bus-Off 后由发送任务丢弃积压帧。 */
     volatile CanPortDiag_t diag;
     TaskHandle_t tx_task;
 } CanPort_t;
@@ -173,6 +174,11 @@ static int CanPort_SubmitLatest(CanPort_t *port, CanFrame_t *frame)
     uint32_t i;
     CanPortSlot_t *slot = 0, *free_slot = 0;
     taskENTER_CRITICAL();
+    if (port->discard_tx || (port->handle->Instance->ESR & CAN_ESR_BOFF))
+    {
+        taskEXIT_CRITICAL();
+        return 0;
+    }
     for (i = 0u; i < CAN_PORT_TX_SLOTS; ++i)
     {
         CanPortSlot_t *candidate = &port->tx[i];
@@ -210,6 +216,14 @@ static int CanPort_TrySendLatest(CanPort_t *port)
     uint32_t mailbox, index, offset;
     if (!port->diag.started)
         return 0;
+    if (port->discard_tx)
+    {
+        /* 清理期间拒绝入队，无需长时间屏蔽中断。 */
+        for (index = 0u; index < CAN_PORT_TX_SLOTS; ++index)
+            (void)xQueueReceive(port->tx[index].queue, &frame, 0u);
+        port->discard_tx = 0u;
+        return 0;
+    }
     taskENTER_CRITICAL();
     for (offset = 0u; offset < CAN_PORT_TX_SLOTS; ++offset)
     {
@@ -231,13 +245,20 @@ static int CanPort_TrySendLatest(CanPort_t *port)
     header.RTR = CAN_RTR_DATA;
     header.DLC = frame.dlc;
     header.TransmitGlobalTime = DISABLE;
+    /* 关断检查和写邮箱连续执行，避免错误中断撤销后又装入旧帧。 */
+    taskENTER_CRITICAL();
+    if (port->discard_tx || (port->handle->Instance->ESR & CAN_ESR_BOFF))
+    {
+        taskEXIT_CRITICAL();
+        return 0;
+    }
     if (HAL_CAN_AddTxMessage(port->handle, &header, frame.data, &mailbox) != HAL_OK)
     {
+        taskEXIT_CRITICAL();
         ++port->diag.tx_hal_busy;
         port->diag.last_hal_error = HAL_CAN_GetError(port->handle);
         return 0;
     }
-    taskENTER_CRITICAL();
     if (port->tx[index].sequence == frame.sequence)
         (void)xQueueReceive(port->tx[index].queue, &frame, 0u);
     port->tx_next_slot = (uint8_t)((index + 1u) % CAN_PORT_TX_SLOTS);
@@ -289,7 +310,7 @@ static void CanPort_OnRxFifo0Pending(CanPort_t *port)
     }
 }
 
-/* 记录硬件错误和FIFO溢出，不增加自动恢复状态机。 */
+/* bxCAN 自动重入，断线前的发送请求不跨故障保留。 */
 static void CanPort_OnErrorFromISR(CanPort_t *port)
 {
     uint32_t error;
@@ -299,6 +320,12 @@ static void CanPort_OnErrorFromISR(CanPort_t *port)
         return;
     }
     error = HAL_CAN_GetError(port->handle);
+    (void)HAL_CAN_ResetError(port->handle); /* HAL 错误位累积，避免下次重复计数。 */
+    if (port->handle->Instance->ESR & CAN_ESR_BOFF)
+    {
+        port->discard_tx = 1u;
+        (void)HAL_CAN_AbortTxRequest(port->handle, CAN_TX_MAILBOX0 | CAN_TX_MAILBOX1 | CAN_TX_MAILBOX2);
+    }
     port->diag.hal_errors += 1u;
     port->diag.last_hal_error = error;
     if ((error & HAL_CAN_ERROR_RX_FOV0) != 0u)
@@ -344,7 +371,7 @@ void CanTx_Task(void *argument)
 int Can_SubmitTx(uint8_t bus, uint32_t std_id, const uint8_t *data, uint8_t dlc)
 {
     CanFrame_t frame;
-    if (bus >= CAN_BUS_COUNT || !data || dlc > 8u || std_id > 0x7FFu)
+    if (bus >= CAN_BUS_COUNT || !s_ports[bus].handle || !data || dlc > 8u || std_id > 0x7FFu)
         return 0;
     memset(&frame, 0, sizeof(frame));
     frame.bus = bus;

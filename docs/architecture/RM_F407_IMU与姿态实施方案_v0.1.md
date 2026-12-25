@@ -15,7 +15,7 @@ PC5 gyro DRDY → HAL EXTI → board/board_irq.c匹配引脚
    → Bmi088_ProcessOnce
        → ReadGyro → ReadAccel → ReadTemperature
        → Mahony_Update → Quaternion_ToEuler
-       → 解算完成时间戳 → xQueueOverwrite（整份 ImuOutput_t）
+       → 沿用陀螺仪 DRDY 时间戳 → xQueueOverwrite（整份 ImuOutput_t）
    → 多个消费者 Bmi088_GetOutput → xQueuePeek（各自副本）
        ├─ HostLink 0x44 / 0x45
        ├─ host_debug_exports：控制拍的观测取值
@@ -98,7 +98,7 @@ if (Bmi088_GetOutput(&imu))
 
 ## 4. 结果和时间语义
 
-`ImuOutput_t` 包含：统一完成时间、芯片轴角速度(rad/s)、芯片轴比力(m/s²)、
+`ImuOutput_t` 包含：本轮陀螺仪 DRDY 时间、芯片轴角速度(rad/s)、芯片轴比力(m/s²)、
 温度(°C)、WXYZ四元数(body→world)、ZYX欧拉角(roll/pitch/yaw，rad)、
 gyro_body_rad_s[3]（融合使用的已扣零偏/安装变换角速度）、姿态flags。
 reserved 清0。bit0有效、bit1加计降权、bit2首次重力对齐；运行中不触发硬重置。
@@ -106,7 +106,7 @@ reserved 清0。bit0有效、bit1加计降权、bit2首次重力对齐；运行�
 原始测量不做零偏、比例或安装补偿。比力不是去除重力后的线加速度。
 BMI088 测量角速度，不测角加速度，也没有磁力计。
 
-发布 timestamp_us 在融合和欧拉角完成后取得。内部积分 dt 使用前后成功读取轮次的
+timestamp_us 取本轮陀螺仪 DRDY 的中断时刻，数据年龄包含调度、读取和解算耗时。内部积分 dt 使用前后成功读取轮次的
 gyro DRDY 时间差，以 uint32 无符号减法跨回绕。首轮用加计对齐，不虚构1ms积分。
 合并通知只处理最新轮次，用实际间隔，不补跑无法恢复的寄存器历史。
 
@@ -144,7 +144,7 @@ Mahony配置不含未参与运算的运行期硬重置阈值。偏心旋转的�
 ## 7. 主机线格式
 
 0x44仍为108B样本/24B诊断，0x45仍为52B姿态；具体偏移唯一真源是shared/protocol。
-0x44的gyro/accel现在是芯片轴原始SI，两个时间字段均为本轮完成时间；
+0x44的gyro/accel现在是芯片轴原始SI，两个时间字段均为本轮陀螺仪 DRDY 时间，未独立标记加速度计采样时刻；
 各样本计数均为完整发布计数，加计独立DRDY/漏样为0。
 旧校准/bias槽位为0，op=1明确返回ERR_PARAM，不假装执行校准。
 op=2总耗时使用gyro_exec_us_max槽位，独立加计耗时与分位数槽位保留0。

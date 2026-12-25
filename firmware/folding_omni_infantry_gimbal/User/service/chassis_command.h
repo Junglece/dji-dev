@@ -17,7 +17,7 @@ typedef struct
 } ChassisCommand_t;
 
 /* 每拍组合统一操作指令与实际关节姿态，形成完整底盘命令。 */
-void ChassisCommand_Step(uint32_t now_us, int output_enabled);
+void ChassisCommand_Step(int output_enabled);
 /* 复制完整结果；同拍业务与通信直接使用，不增加结果队列。 */
 void ChassisCommand_GetOutput(ChassisCommand_t *out);
 /* Host调参入口，仅修改本模块RAM中的跟随P或D。 */

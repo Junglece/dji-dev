@@ -77,6 +77,7 @@ void ShooterControl_Step(uint32_t now_us, uint32_t dt_us, int output_enabled)
     OperatorCommand_t input = {0};
     DjiMotorStateData_t left = {0}, right = {0}, feed = {0};
     int wheels_enabled, spin, feed_enabled, permit_feed;
+    int online[SHOOTER_MOTOR_COUNT];
     unsigned i;
     if (!s_initialized)
         return;
@@ -87,13 +88,13 @@ void ShooterControl_Step(uint32_t now_us, uint32_t dt_us, int output_enabled)
         s_off_observed = 1;
 
     for (i = 0u; i < SHOOTER_MOTOR_COUNT; ++i)
-        (void)DjiMotor_UpdateFeedback(s_motors[i]);
+        online[i] = DjiMotor_UpdateFeedback(s_motors[i]);
     now_us = SystemTimebase_NowUs(); /* 可能刚读到本拍开始后到达的反馈。 */
-    wheels_enabled = s_off_observed &&
+    wheels_enabled = s_off_observed && online[SHOOTER_LEFT] && online[SHOOTER_RIGHT] &&
                      FeedbackReady(s_motors[SHOOTER_LEFT], now_us, &left) &&
                      FeedbackReady(s_motors[SHOOTER_RIGHT], now_us, &right);
     spin = input.shooter != OPERATOR_SHOOTER_OFF;
-    feed_enabled = s_off_observed && FeedbackReady(feed_motor, now_us, &feed);
+    feed_enabled = s_off_observed && online[SHOOTER_FEED] && FeedbackReady(feed_motor, now_us, &feed);
     permit_feed = feed_enabled && wheels_enabled && input.shooter == OPERATOR_SHOOTER_FEED &&
                   left.motor_speed_rad_s >= ready_speed && right.motor_speed_rad_s <= -ready_speed;
     if (wheels_enabled)

@@ -38,7 +38,7 @@ typedef struct
     DjiMotorAddress_t motor;
     GimbalYawControl_t control; /* 目标、速度参考与活动PID参数。 */
     GimbalPidState_t speed_history, position_history;
-    uint8_t running;
+    uint8_t running, online;
 } GimbalYawState_t;
 
 static GimbalYawState_t s_yaw = {.motor = {0u, DJI_MOTOR_GM, 0u}};
@@ -160,23 +160,22 @@ int GimbalControl_Init(void)
 void GimbalControl_Step(uint32_t now_us, uint32_t dt_us, int output_enabled)
 {
     OperatorCommand_t input = {0};
+    static SampleAge_t imu_age;
     ImuOutput_t imu;
-    DjiMotorStateData_t yaw_state;
     GimbalYawControl_t control;
     float measured_position, measured_speed, pid_output;
     int running;
     if (!s_initialized) return; /* 初始化失败不控制，也不在周期内重试。 */
     (void)GimbalControl_GetYawControl(&control);
     control.speed_reference_rad_s = 0.0f;
-    (void)DjiMotor_UpdateFeedback(s_yaw.motor);
+    s_yaw.online = (uint8_t)DjiMotor_UpdateFeedback(s_yaw.motor);
     (void)OperatorCommand_GetOutput(&input);
-    running = input.mode != OPERATOR_STOP && output_enabled &&
-        Bmi088_GetOutput(&imu) && (imu.attitude_flags & 1u) &&
-        (uint32_t)(SystemTimebase_NowUs() - imu.timestamp_us) < YAW_IMU_TIMEOUT_US &&
+    /* STOP 期间仍判龄，恢复时不能使用已过期的采样。 */
+    running = Bmi088_GetOutput(&imu) &&
+        SampleAge_IsFresh(&imu_age, imu.timestamp_us, SystemTimebase_NowUs() - imu.timestamp_us, YAW_IMU_TIMEOUT_US) &&
+        s_yaw.online && input.mode != OPERATOR_STOP && output_enabled && (imu.attitude_flags & 1u) &&
         isfinite(imu.euler_rad[2]) &&
-        isfinite(imu.gyro_body_rad_s[2]) &&
-        DjiMotor_GetState(s_yaw.motor, &yaw_state) &&
-        (uint32_t)(SystemTimebase_NowUs() - yaw_state.rx_timestamp_us) < DJI_MOTOR_FEEDBACK_TIMEOUT_US;
+        isfinite(imu.gyro_body_rad_s[2]);
     if (running)
     {
         measured_position = GimbalControl_WrapAngle(YAW_IMU_DIRECTION * imu.euler_rad[2]);
@@ -245,7 +244,7 @@ int GimbalControl_GetYawControl(GimbalYawControl_t *out)
 /* 复制yaw反馈，不更新采样时间或执行解析。 */
 int GimbalControl_GetYawState(DjiMotorStateData_t *out)
 {
-    return s_initialized && DjiMotor_GetState(s_yaw.motor, out);
+    return s_initialized && s_yaw.online && DjiMotor_GetState(s_yaw.motor, out);
 }
 /* 复制yaw控制结果，不运行PID或发送命令。 */
 int GimbalControl_GetYawOutput(DjiMotorOutputData_t *out)

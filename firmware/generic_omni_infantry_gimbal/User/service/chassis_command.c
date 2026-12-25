@@ -1,5 +1,6 @@
 /* 底盘操作的完整计算：坐标旋转、人工旋转、跟随PD和最终命令。 */
 #include "chassis_command.h"
+#include "system_timebase_1mhz.h"
 #include "robot_kinematics.h"
 #include "gimbal_control.h"
 #include "FreeRTOS.h"
@@ -15,7 +16,7 @@ static float s_follow_kd = CHASSIS_FOLLOW_KD_DEFAULT;
 static ChassisCommand_t s_command;
 
 /* 保留原自由/跟随/小陀螺行为；末端只做已有物理范围内的整数化。 */
-void ChassisCommand_Step(uint32_t now_us, int output_enabled)
+void ChassisCommand_Step(int output_enabled)
 {
     OperatorCommand_t input;
     RobotState_t state;
@@ -23,7 +24,7 @@ void ChassisCommand_Step(uint32_t now_us, int output_enabled)
     /* 各档均用新鲜的 Yaw 关节角旋转平移向量。中档还要求 Yaw 惯性控制有效。 */
     if (OperatorCommand_GetOutput(&input) && input.mode != OPERATOR_STOP && output_enabled &&
         RobotKinematics_GetOutput(&state) && (state.valid_flags & ROBOT_STATE_YAW_JOINT_VALID) &&
-        (uint32_t)(now_us - state.yaw_timestamp_us) < DJI_MOTOR_FEEDBACK_TIMEOUT_US &&
+        (uint32_t)(SystemTimebase_NowUs() - state.yaw_timestamp_us) < DJI_MOTOR_FEEDBACK_TIMEOUT_US &&
         (input.mode == OPERATOR_FREE || GimbalControl_IsRunning()))
     {
         float delta = state.yaw_joint_rad;

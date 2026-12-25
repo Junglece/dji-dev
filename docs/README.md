@@ -60,7 +60,7 @@ Board接口采用普通C函数。System决定何时维护／复位，Board实现
 
 
 
-Board CAN按bus＋标准ID保存最新帧：每路20条RX预分配静态队列，发送容量和装配地址见[CAN分配表](architecture/RM_F407_CAN设备与ID表_v0.1.md)。ISR覆盖原始帧，Device或Service按自身周期读取、解释。每路只有原始帧存储，不建立公共解析任务。一个CanTx任务独占硬件发送；提交成功不代表已经上总线。
+Board CAN按bus＋标准ID保存最新帧：每路24条RX预分配静态队列，发送容量和装配地址见[CAN分配表](architecture/RM_F407_CAN设备与ID表_v0.1.md)。ISR覆盖原始帧，Device或Service按自身周期读取、解释。每路只有原始帧存储，不建立公共解析任务。一个CanTx任务独占硬件发送；提交成功不代表已经上总线。
 
 
 

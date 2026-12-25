@@ -25,7 +25,7 @@ typedef struct
     uint32_t rx_ignored;    /* RX容量耗尽或帧类型/DLC非法 */
     uint32_t rx_fifo_overrun;
     uint32_t rx_fifo_full;
-    uint32_t rx_slot_full;  /* 每总线最多16个接收ID */
+    uint32_t rx_slot_full;  /* 无可用接收槽时丢弃的新 ID 帧数 */
     uint32_t rx_overwrites; /* 已有ID被新帧替换 */
     uint32_t hal_errors;
     uint32_t last_hal_error;

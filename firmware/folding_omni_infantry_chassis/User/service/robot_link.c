@@ -84,7 +84,13 @@ int RobotLink_GetUiState(RobotLinkUiState_t *out)
     return 1;
 }
 
-/* 复制唯一活动命令；首个合法帧前失败，读取不续期、不消费。 */
+/* 保留已读序号，只有新的合法帧能恢复运动指令。 */
+void RobotLink_ExpireCommand(void)
+{
+    s_command.valid = 0u;
+}
+
+/* 复制活动命令，读取不续期、不消费。 */
 int RobotLink_GetCommand(RobotLinkCommand_t *out)
 {
     if (!out) return 0;

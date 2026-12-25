@@ -58,7 +58,7 @@ int GimbalControl_Init(void);
 void GimbalControl_Step(uint32_t now_us, uint32_t dt_us, int output_enabled);
 /* 复制yaw惯性目标与PID。 */
 int GimbalControl_GetYawControl(GimbalYawControl_t *out);
-/* 复制yaw反馈；首帧前失败，年龄和有效位由消费者判断。 */
+/* 复制本拍在线的 Yaw 反馈，首帧前或超时返回 0。 */
 int GimbalControl_GetYawState(DjiMotorStateData_t *out);
 /* 复制yaw本拍控制输出，不授予输出权。 */
 int GimbalControl_GetYawOutput(DjiMotorOutputData_t *out);

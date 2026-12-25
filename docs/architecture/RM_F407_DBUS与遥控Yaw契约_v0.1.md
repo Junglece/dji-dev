@@ -35,7 +35,7 @@ USART3 DMA/IDLE/错误
 TIM7 → service/task_control.c::Control_Task
  → GimbalControl_Step
     → yaw/pitch DjiMotor_UpdateFeedback
-    → Dbus_GetOutput + 本消费者100ms年龄判断
+    → Dbus_GetOutput + 本消费者100ms年龄判断，超时后等待新帧序号
     → 档位/IMU有效位与年龄 → 捕获或积分yaw惯性航向目标
     → IMU角度/已补偿角速度同向变换 → APP GimbalPid_Step航向外环 → 角速度内环
     → DjiMotor_SetEffort(yaw)立即计算（无许可时Stop）

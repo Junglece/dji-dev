@@ -13,12 +13,12 @@ typedef struct
     uint16_t previous_keys, press_count[16];
     uint32_t last_frame_us, last_byte_us;
 } VideoInputParser_t;
-static BoardUartId_e s_uart = BOARD_UART_COUNT;
-static TaskHandle_t s_task;
-static QueueHandle_t s_queue;
-static StaticQueue_t s_queue_control;
-static uint8_t s_storage[sizeof(VideoInputOutput_t)];
-static struct { uint32_t frames, crc_errors, field_errors; } s_diag;
+static BoardUartId_e s_video_port = BOARD_UART_COUNT;
+static TaskHandle_t s_video_task;
+static QueueHandle_t s_video_queue;
+static StaticQueue_t s_video_queue_control;
+VideoInputOutput_t g_video_latest;
+struct { uint32_t frames, crc_errors, field_errors; } g_video_diag;
 
 /* 小端16位。 */
 static uint16_t Read16(const uint8_t *p)
@@ -161,44 +161,45 @@ void VideoInput_Task(void *argument)
     VideoInputParser_t parser;
     VideoInputOutput_t output;
     VideoInputParser_Init(&parser);
-    s_task = xTaskGetCurrentTaskHandle();
-    s_uart = *(const BoardUartId_e *)argument;
-    if (!UartRx_Init(s_uart)) { vTaskSuspend(0); return; }
+    s_video_task = xTaskGetCurrentTaskHandle();
+    s_video_port = *(const BoardUartId_e *)argument;
+    if (!UartRx_Init(s_video_port)) { vTaskSuspend(0); return; }
     for (;;)
     {
         uint32_t budget = 512u, got, lost, i;
-        if (UartRx_Recover(s_uart)) VideoInputParser_Reset(&parser);
+        if (UartRx_Recover(s_video_port)) VideoInputParser_Reset(&parser);
         while (budget)
         {
-            got = UartRx_Drain(s_uart, bytes, budget < sizeof(bytes) ? budget : sizeof(bytes), &lost);
+            got = UartRx_Drain(s_video_port, bytes, budget < sizeof(bytes) ? budget : sizeof(bytes), &lost);
             if (lost) VideoInputParser_Reset(&parser);
             if (!got) break;
             budget -= got;
             for (i = 0u; i < got; ++i)
             {
                 int result = VideoInputParser_Push(&parser, bytes[i], SystemTimebase_NowUs(), &output);
-                if (result == 1) { ++s_diag.frames; (void)xQueueOverwrite(s_queue, &output); }
-                else if (result == -1) ++s_diag.crc_errors;
-                else if (result == -2) ++s_diag.field_errors;
+                if (result == 1) { ++g_video_diag.frames; (void)xQueueOverwrite(s_video_queue, &output); }
+                else if (result == -1) ++g_video_diag.crc_errors;
+                else if (result == -2) ++g_video_diag.field_errors;
             }
         }
         (void)ulTaskNotifyTake(pdTRUE, !budget ? 0u :
-            UartRx_RecoveryPending(s_uart) ? pdMS_TO_TICKS(20u) : portMAX_DELAY);
+            UartRx_RecoveryPending(s_video_port) ? pdMS_TO_TICKS(20u) : portMAX_DELAY);
     }
 }
 
 /* 只建立结果对象，不发布假输入。 */
 int VideoInput_InitOutput(void)
 {
-    if (s_queue) return 0;
-    s_queue = xQueueCreateStatic(1u, sizeof(VideoInputOutput_t), s_storage, &s_queue_control);
-    return s_queue != 0;
+    if (s_video_queue) return 0;
+    s_video_queue = xQueueCreateStatic(1u, sizeof(g_video_latest),
+                                       (uint8_t *)&g_video_latest, &s_video_queue_control);
+    return s_video_queue != 0;
 }
 
 /* 多消费者各取副本，不取走或续期。 */
 int VideoInput_GetOutput(VideoInputOutput_t *out)
 {
-    return out && s_queue && xQueuePeek(s_queue, out, 0u) == pdPASS;
+    return out && s_video_queue && xQueuePeek(s_video_queue, out, 0u) == pdPASS;
 }
 
 /* 协议计数归设备，DMA错误归Board；查询时组合，不缓存重复诊断。 */
@@ -207,13 +208,13 @@ void VideoInput_GetDiagnostics(VideoInputDiag_t *out)
     UartRxDiag_t rx;
     if (!out) return;
     taskENTER_CRITICAL();
-    out->frames = s_diag.frames;
-    out->crc_errors = s_diag.crc_errors;
-    out->field_errors = s_diag.field_errors;
+    out->frames = g_video_diag.frames;
+    out->crc_errors = g_video_diag.crc_errors;
+    out->field_errors = g_video_diag.field_errors;
     taskEXIT_CRITICAL();
-    UartRx_GetDiagnostics(s_uart, &rx);
+    UartRx_GetDiagnostics(s_video_port, &rx);
     out->lost_bytes = rx.overrun_bytes + rx.discarded_bytes;
     out->hal_errors = rx.hal_errors;
     out->start_failures = rx.start_failures;
-    out->stack_free_words = s_task ? (uint32_t)uxTaskGetStackHighWaterMark(s_task) : 0u;
+    out->stack_free_words = s_video_task ? (uint32_t)uxTaskGetStackHighWaterMark(s_video_task) : 0u;
 }

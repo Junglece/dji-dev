@@ -17,9 +17,9 @@
 #define OPERATOR_VY_DIRECTION (-1.0f)
 #define OPERATOR_WZ_DIRECTION 1.0f
 
-static StaticQueue_t s_queue_control;
-static uint8_t s_storage[sizeof(OperatorCommand_t)];
-static QueueHandle_t s_queue;
+static StaticQueue_t s_operator_queue_control;
+OperatorCommand_t g_operator_latest;
+static QueueHandle_t s_operator_queue;
 
 /* 扣除中心死区，保留正负号；调用处按对应物理范围换算。 */
 static float StickValue(int16_t value)
@@ -32,10 +32,11 @@ static float StickValue(int16_t value)
 /* 静态内存全部有效，长度和项大小固定。 */
 void OperatorCommand_Init(void)
 {
-    s_queue = xQueueCreateStatic(1u, sizeof(OperatorCommand_t), s_storage, &s_queue_control);
+    s_operator_queue = xQueueCreateStatic(1u, sizeof(g_operator_latest),
+                                          (uint8_t *)&g_operator_latest, &s_operator_queue_control);
 }
 
-/* 保留原通道、方向、速率和拨杆语义；无有效操作时发布STOP。 */
+/* 遥控失联时发布 STOP 和 OFF。在线时左右拨杆独立，右拨杆 STOP 不会清除左拨杆请求。 */
 void OperatorCommand_Step(uint32_t now_us)
 {
     static SampleAge_t remote;
@@ -79,11 +80,11 @@ void OperatorCommand_Step(uint32_t now_us)
                                 OPERATOR_WZ_DIRECTION * OPERATOR_MAX_WZ_MRAD_S;
         }
     }
-    (void)xQueueOverwrite(s_queue, &command);
+    (void)xQueueOverwrite(s_operator_queue, &command);
 }
 
 /* 操作指令的唯一读取出口。 */
 int OperatorCommand_GetOutput(OperatorCommand_t *out)
 {
-    return s_queue && out && xQueuePeek(s_queue, out, 0u) == pdPASS;
+    return s_operator_queue && out && xQueuePeek(s_operator_queue, out, 0u) == pdPASS;
 }

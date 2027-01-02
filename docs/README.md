@@ -110,7 +110,7 @@ BMI088由一个gyro DRDY任务完成采集、Mahony、完整结果发布。安�
 
 
 
-小电脑、云台、底盘均为整机通信对端。云台robot_link集中0x100底盘命令、0x300姿态发送、0x301目标接收及0x110..0x115裁判接收；底盘robot_link接收并解码0x100运动命令、转发裁判信息；ChassisControl只读取解码后的命令副本。Board不解码业务，不把另一块控制板抽象成Device。自瞄目标是长度1队列的绝对角，GimbalControl_Step读取副本并在有效且未过期时接管两轴运动目标，过期退回遥控；RobotLink本身不运行控制，也不发火。
+小电脑、云台、底盘均为整机通信对端。云台robot_link集中0x100底盘命令、0x300姿态发送、0x301目标接收及0x110..0x115裁判接收；底盘robot_link接收并解码0x100运动命令、转发裁判信息；ChassisControl只读取解码后的命令副本。Board不解码业务，不把另一块控制板抽象成Device。自瞄目标是长度1队列的绝对角（byte6 bit1为视觉发射许可），GimbalControl_Step读取副本并在有效且未过期时接管两轴运动目标，过期退回遥控；ShooterControl按同一时效读该许可位决定拨盘，未收到或超时按小电脑离线放行；RobotLink本身不运行控制，也不发火。
 
 
 

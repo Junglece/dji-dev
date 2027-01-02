@@ -8,12 +8,21 @@
 #include <string.h>
 
 /* 私有接收状态和唯一输出；诊断查询不另存UART计数或逐帧扫描栈。 */
-static BoardUartId_e s_uart = BOARD_UART_COUNT;
-static QueueHandle_t s_output_queue;
-static StaticQueue_t s_queue_control;
-static uint8_t s_queue_storage[sizeof(DbusOutput_t)];
-static uint32_t s_frames, s_rejected_windows;
-static TaskHandle_t s_task;
+static BoardUartId_e s_dbus_rx_uart = BOARD_UART_COUNT;
+static TaskHandle_t s_dbus_task;
+static QueueHandle_t s_dbus_queue;
+static StaticQueue_t s_dbus_queue_control;
+
+/* Watch 直接展开队列唯一载荷。业务读取走 GetOutput，以取得完整副本。 */
+DbusOutput_t g_dbus_latest;
+
+typedef struct
+{
+    uint32_t frames;
+    uint32_t rejected_windows;
+} DbusParserDiag_t;
+
+DbusParserDiag_t g_dbus_diag;
 
 typedef struct
 {
@@ -66,7 +75,7 @@ static int DbusParser_Push(DbusParser_t *parser, uint8_t byte, DbusOutput_t *out
         parser->count = 0u;
         return 1;
     }
-    ++s_rejected_windows;
+    ++g_dbus_diag.rejected_windows;
     memmove(parser->bytes, &parser->bytes[1], DBUS_FRAME_BYTES - 1u);
     parser->count = DBUS_FRAME_BYTES - 1u;
     return 0;
@@ -79,14 +88,14 @@ void Dbus_Task(void *argument)
     uint8_t bytes[64];
     DbusParser_t parser = {{0}, 0u};
     DbusOutput_t output;
-    s_task = xTaskGetCurrentTaskHandle();
-    s_uart = *(const BoardUartId_e *)argument;
-    (void)UartRx_Init(s_uart);
+    s_dbus_task = xTaskGetCurrentTaskHandle();
+    s_dbus_rx_uart = *(const BoardUartId_e *)argument;
+    (void)UartRx_Init(s_dbus_rx_uart);
     for (;;)
     {
         uint32_t got, lost, i;
-        if (UartRx_Recover(s_uart)) parser.count = 0u;
-        while ((got = UartRx_Drain(s_uart, bytes, sizeof(bytes), &lost)) != 0u)
+        if (UartRx_Recover(s_dbus_rx_uart)) parser.count = 0u;
+        while ((got = UartRx_Drain(s_dbus_rx_uart, bytes, sizeof(bytes), &lost)) != 0u)
         {
             if (lost != 0u)
             {
@@ -96,26 +105,27 @@ void Dbus_Task(void *argument)
                 if (DbusParser_Push(&parser, bytes[i], &output))
                 {
                     output.timestamp_us = SystemTimebase_NowUs();
-                    output.sequence = ++s_frames;
-                    (void)xQueueOverwrite(s_output_queue, &output);
+                    output.sequence = ++g_dbus_diag.frames;
+                    (void)xQueueOverwrite(s_dbus_queue, &output);
                 }
         }
-        (void)ulTaskNotifyTake(pdTRUE, UartRx_RecoveryPending(s_uart) ? pdMS_TO_TICKS(20u) : portMAX_DELAY);
+        (void)ulTaskNotifyTake(pdTRUE, UartRx_RecoveryPending(s_dbus_rx_uart) ? pdMS_TO_TICKS(20u) : portMAX_DELAY);
     }
 }
 
 /* 调度器前创建结果队列；不创建任务，不武装DMA。 */
 int Dbus_InitOutput(void)
 {
-    if (s_output_queue != 0) return 0;
-    s_output_queue = xQueueCreateStatic(1u, sizeof(DbusOutput_t), s_queue_storage, &s_queue_control);
-    return s_output_queue != 0;
+    if (s_dbus_queue != 0) return 0;
+    s_dbus_queue = xQueueCreateStatic(1u, sizeof(g_dbus_latest),
+                                      (uint8_t *)&g_dbus_latest, &s_dbus_queue_control);
+    return s_dbus_queue != 0;
 }
 
 /* 多消费者只读取副本，不取走队列内容。 */
 int Dbus_GetOutput(DbusOutput_t *out)
 {
-    return out != 0 && s_output_queue != 0 && xQueuePeek(s_output_queue, out, 0u) == pdTRUE;
+    return out != 0 && s_dbus_queue != 0 && xQueuePeek(s_dbus_queue, out, 0u) == pdTRUE;
 }
 
 /* 按需组合解析计数、UART诊断和栈水位，不另存聚合副本。 */
@@ -124,12 +134,12 @@ void Dbus_GetDiagnostics(DbusDiag_t *out)
     UartRxDiag_t rx;
     if (out == 0) return;
     taskENTER_CRITICAL();
-    out->frames = s_frames;
-    out->rejected_windows = s_rejected_windows;
+    out->frames = g_dbus_diag.frames;
+    out->rejected_windows = g_dbus_diag.rejected_windows;
     taskEXIT_CRITICAL();
-    UartRx_GetDiagnostics(s_uart, &rx);
+    UartRx_GetDiagnostics(s_dbus_rx_uart, &rx);
     out->hal_errors = rx.hal_errors;
     out->start_failures = rx.start_failures;
     out->lost_bytes = rx.overrun_bytes + rx.discarded_bytes;
-    out->stack_free_words = s_task ? (uint32_t)uxTaskGetStackHighWaterMark(s_task) : 0u;
+    out->stack_free_words = s_dbus_task ? (uint32_t)uxTaskGetStackHighWaterMark(s_dbus_task) : 0u;
 }

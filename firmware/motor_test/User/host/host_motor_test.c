@@ -15,7 +15,7 @@ static struct
     MotorTestCommand_t command;
     uint16_t seq;
     uint8_t pending;
-} s_request;
+} s_motor_test_request;
 
 /* IEEE754位模式用显式小端整数搬运，避免未对齐访问。 */
 static float ReadFloat(const uint8_t *p)
@@ -71,15 +71,15 @@ static void QueueCommand(const ProtoFrame_t *frame)
         if (ReadFloat(p + 16) != 0.0f) { Reply(frame, PROTO_STATUS_ERR_PARAM); return; }
     }
     taskENTER_CRITICAL();
-    if (s_request.pending)
+    if (s_motor_test_request.pending)
     {
         taskEXIT_CRITICAL();
         Reply(frame, PROTO_STATUS_ERR_STATE);
         return;
     }
-    s_request.command = command;
-    s_request.seq = frame->seq;
-    s_request.pending = 1u;
+    s_motor_test_request.command = command;
+    s_motor_test_request.seq = frame->seq;
+    s_motor_test_request.pending = 1u;
     taskEXIT_CRITICAL();
 }
 /* 保留源时间计算年龄；状态不随查询续期。 */
@@ -165,10 +165,10 @@ void HostMotorTest_ApplyPending(int output_enabled)
     uint16_t seq;
     uint8_t status;
     taskENTER_CRITICAL();
-    if (!s_request.pending) { taskEXIT_CRITICAL(); return; }
-    command = s_request.command;
-    seq = s_request.seq;
-    s_request.pending = 0u;
+    if (!s_motor_test_request.pending) { taskEXIT_CRITICAL(); return; }
+    command = s_motor_test_request.command;
+    seq = s_motor_test_request.seq;
+    s_motor_test_request.pending = 0u;
     taskEXIT_CRITICAL();
     status = !output_enabled && command.operation != MOTOR_TEST_STOP &&
         command.operation != MOTOR_TEST_STOP_ALL && command.operation != MOTOR_TEST_REMOVE ?

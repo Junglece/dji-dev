@@ -6,22 +6,22 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-static const HostDebugExport_t *s_exports;
-static uint16_t s_count;
-static HostDebugCapture_t s_capture;
+static const HostDebugExport_t *s_debug_catalog;
+static uint16_t s_debug_catalog_count;
+static HostDebugCapture_t s_debug_capture;
 static ProtoDebugStream_t s_stream;
-static uint8_t s_indices[PROTO_DEBUG_MAX_CHANNELS];
-static uint32_t s_start_us;
-static uint32_t s_next_us;
-static uint16_t s_sequence;
+static uint8_t s_stream_indices[PROTO_DEBUG_MAX_CHANNELS];
+static uint32_t s_stream_start_us;
+static uint32_t s_stream_next_us;
+static uint16_t s_stream_sequence;
 
 /* 将稳定变量ID查成静态目录索引，未知ID返回-1。 */
 static int HostDebug_FindIndex(uint16_t id)
 {
     uint16_t i;
-    for (i = 0u; i < s_count; ++i)
+    for (i = 0u; i < s_debug_catalog_count; ++i)
     {
-        if (s_exports[i].descriptor.id == id) { return (int)i; }
+        if (s_debug_catalog[i].descriptor.id == id) { return (int)i; }
     }
     return -1;
 }
@@ -44,9 +44,9 @@ int HostDebug_Init(const HostDebugExport_t *exports, uint16_t count, HostDebugCa
             if (exports[j].descriptor.id == d->id) { return 0; }
         }
     }
-    s_exports = exports;
-    s_count = count;
-    s_capture = capture;
+    s_debug_catalog = exports;
+    s_debug_catalog_count = count;
+    s_debug_capture = capture;
     (void)memset(&s_stream, 0, sizeof(s_stream));
     return 1;
 }
@@ -82,7 +82,7 @@ uint8_t HostDebug_Request(const ProtoFrame_t *frame, uint8_t *payload,
             HostDebug_Stop();
             return PROTO_STATUS_OK;
         }
-        if (s_capture == 0) { return PROTO_STATUS_ERR_STATE; }
+        if (s_debug_capture == 0) { return PROTO_STATUS_ERR_STATE; }
         for (i = 0u; i < request.count; ++i)
         {
             export_index = HostDebug_FindIndex(request.ids[i]);
@@ -95,23 +95,23 @@ uint8_t HostDebug_Request(const ProtoFrame_t *frame, uint8_t *payload,
         }
         taskENTER_CRITICAL();
         s_stream = request;
-        (void)memcpy(s_indices, indices, request.count);
-        s_start_us = SystemTimebase_NowUs();
-        s_next_us = s_start_us;
-        s_sequence = 0u;
+        (void)memcpy(s_stream_indices, indices, request.count);
+        s_stream_start_us = SystemTimebase_NowUs();
+        s_stream_next_us = s_stream_start_us;
+        s_stream_sequence = 0u;
         taskEXIT_CRITICAL();
         *value = request.token;
         return PROTO_STATUS_OK;
     }
-    if (s_capture == 0) { return PROTO_STATUS_ERR_STATE; }
+    if (s_debug_capture == 0) { return PROTO_STATUS_ERR_STATE; }
     if (frame->msg_id == PROTO_MSG_DEBUG_CATALOG)
     {
         uint16_t catalog_index;
         if (frame->length != 4u) { return PROTO_STATUS_ERR_LENGTH; }
         catalog_index = Bytes_GetU16(frame->payload);
-        if ((Bytes_GetU16(&frame->payload[2]) != 0u) || (catalog_index >= s_count))
+        if ((Bytes_GetU16(&frame->payload[2]) != 0u) || (catalog_index >= s_debug_catalog_count))
         { return PROTO_STATUS_ERR_PARAM; }
-        *length = ProtoDebug_EncodeDescriptor(payload, s_count, catalog_index, &s_exports[catalog_index].descriptor);
+        *length = ProtoDebug_EncodeDescriptor(payload, s_debug_catalog_count, catalog_index, &s_debug_catalog[catalog_index].descriptor);
         return PROTO_STATUS_OK;
     }
     if ((frame->length != ((frame->msg_id == PROTO_MSG_DEBUG_WRITE) ? 8u : 4u)))
@@ -121,15 +121,15 @@ uint8_t HostDebug_Request(const ProtoFrame_t *frame, uint8_t *payload,
     if (export_index < 0) { return PROTO_STATUS_ERR_PARAM; }
     if (frame->msg_id == PROTO_MSG_DEBUG_WRITE)
     {
-        const HostDebugExport_t *item = &s_exports[export_index];
+        const HostDebugExport_t *item = &s_debug_catalog[export_index];
         if ((frame->payload[3] != 0u) || (frame->payload[2] != item->descriptor.type) ||
             (item->write == 0) || (item->write(Bytes_GetU32(&frame->payload[4])) == 0))
         { return PROTO_STATUS_ERR_PARAM; }
     }
     else if (Bytes_GetU16(&frame->payload[2]) != 0u) { return PROTO_STATUS_ERR_PARAM; }
-    valid = s_capture(SystemTimebase_NowUs(), bits);
+    valid = s_debug_capture(SystemTimebase_NowUs(), bits);
     Bytes_PutU16(payload, variable_id);
-    payload[2] = s_exports[export_index].descriptor.type;
+    payload[2] = s_debug_catalog[export_index].descriptor.type;
     payload[3] = (uint8_t)((valid >> export_index) & 1u);
     Bytes_PutU32(&payload[4], bits[export_index]);
     *length = PROTO_DEBUG_VALUE_BYTES;
@@ -149,19 +149,19 @@ void HostDebug_TelemetryStep(uint32_t now_us)
      * 控制任务在本函数中不等待队列、外设或目录请求。 */
     if (s_stream.op == 0u) { return; }
     if ((s_stream.duration_ms != 0u) &&
-        ((uint32_t)(now_us - s_start_us) >= (uint32_t)s_stream.duration_ms * 1000u))
+        ((uint32_t)(now_us - s_stream_start_us) >= (uint32_t)s_stream.duration_ms * 1000u))
     {
         s_stream.op = 0u;
         return;
     }
-    if ((int32_t)(now_us - s_next_us) < 0) { return; }
+    if ((int32_t)(now_us - s_stream_next_us) < 0) { return; }
     period = 1000000u / s_stream.hz;
-    s_next_us += period;
-    if ((int32_t)(now_us - s_next_us) >= 0) { s_next_us = now_us + period; }
-    valid = s_capture(now_us, bits);
+    s_stream_next_us += period;
+    if ((int32_t)(now_us - s_stream_next_us) >= 0) { s_stream_next_us = now_us + period; }
+    valid = s_debug_capture(now_us, bits);
     for (i = 0u; i < s_stream.count; ++i)
     {
-        uint8_t index = s_indices[i];
+        uint8_t index = s_stream_indices[i];
         if ((valid & ((uint64_t)1u << index)) != 0u) { mask |= (uint16_t)(1u << i); }
         Bytes_PutU32(&payload[PROTO_DEBUG_SAMPLE_BASE_BYTES + 4u * i], bits[index]);
     }
@@ -169,7 +169,7 @@ void HostDebug_TelemetryStep(uint32_t now_us)
     Bytes_PutU16(&payload[4], mask);
     payload[6] = s_stream.count;
     payload[7] = 0u;
-    (void)HostTx_TrySubmit(PROTO_RESPONSE_ID(PROTO_MSG_DEBUG_STREAM), PROTO_STATUS_OK, ++s_sequence,
+    (void)HostTx_TrySubmit(PROTO_RESPONSE_ID(PROTO_MSG_DEBUG_STREAM), PROTO_STATUS_OK, ++s_stream_sequence,
                            s_stream.token, 0u, payload,
                            (uint16_t)(PROTO_DEBUG_SAMPLE_BASE_BYTES + 4u * s_stream.count));
 }

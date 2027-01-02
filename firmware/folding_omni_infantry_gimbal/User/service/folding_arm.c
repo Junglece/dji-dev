@@ -29,8 +29,8 @@ typedef struct
     uint8_t ready, disable_pending, waiting_for_disabled;
 } FoldingArm_t;
 
-static FoldingArm_t s_arms[FOLDING_ARM_AXIS_COUNT];
-static uint32_t s_period_us = FOLDING_ARM_PERIOD_US;
+FoldingArm_t g_folding_arms[FOLDING_ARM_AXIS_COUNT];
+static uint32_t s_folding_period_us = FOLDING_ARM_PERIOD_US;
 
 static int WithinTravel(const FoldingArmConfig_t *config, float position_rad)
 {
@@ -48,7 +48,7 @@ void FoldingArm_Init(const FoldingArmConfig_t config[FOLDING_ARM_AXIS_COUNT])
     unsigned i;
     for (i = 0u; i < FOLDING_ARM_AXIS_COUNT; ++i)
     {
-        FoldingArm_t *arm = &s_arms[i];
+        FoldingArm_t *arm = &g_folding_arms[i];
         const FoldingArmConfig_t *c = &config[i];
         if (c->motor.mode == DM_MOTOR_MODE_MIT &&
             isfinite(c->min_rad) && isfinite(c->max_rad) &&
@@ -70,7 +70,7 @@ int FoldingArm_Start(FoldingArmAxis_e axis, float position_rad)
     DmMotorState_t state;
     uint32_t now_us;
     if ((unsigned)axis >= FOLDING_ARM_AXIS_COUNT) return 0;
-    arm = &s_arms[axis];
+    arm = &g_folding_arms[axis];
     if (!arm->ready || arm->phase != ARM_STOPPED || arm->disable_pending ||
         arm->waiting_for_disabled || !SystemState_OutputAllowed() ||
         !WithinTravel(&arm->config, position_rad))
@@ -89,7 +89,7 @@ int FoldingArm_SetPosition(FoldingArmAxis_e axis, float position_rad)
 {
     FoldingArm_t *arm;
     if ((unsigned)axis >= FOLDING_ARM_AXIS_COUNT) return 0;
-    arm = &s_arms[axis];
+    arm = &g_folding_arms[axis];
     if (arm->phase == ARM_STOPPED || !WithinTravel(&arm->config, position_rad)) return 0;
     arm->target_rad = position_rad;
     return 1;
@@ -106,13 +106,13 @@ static void Stop(FoldingArm_t *arm)
 
 void FoldingArm_Stop(FoldingArmAxis_e axis)
 {
-    if ((unsigned)axis < FOLDING_ARM_AXIS_COUNT) Stop(&s_arms[axis]);
+    if ((unsigned)axis < FOLDING_ARM_AXIS_COUNT) Stop(&g_folding_arms[axis]);
 }
 
 int FoldingArm_GetState(FoldingArmAxis_e axis, DmMotorState_t *out)
 {
     return (unsigned)axis < FOLDING_ARM_AXIS_COUNT &&
-           DmMotor_GetState(&s_arms[axis].motor, out);
+           DmMotor_GetState(&g_folding_arms[axis].motor, out);
 }
 
 static DmMotorMit_t BuildMit(const FoldingArm_t *arm, const DmMotorState_t *state)
@@ -192,9 +192,9 @@ void FoldingArm_Step(uint32_t dt_us, int output_enabled)
     unsigned i;
     int due;
     /* TIM7 provides elapsed time even when notifications coalesce. Skip missed sends. */
-    s_period_us += dt_us % FOLDING_ARM_PERIOD_US;
-    due = s_period_us >= FOLDING_ARM_PERIOD_US || dt_us >= FOLDING_ARM_PERIOD_US;
-    s_period_us %= FOLDING_ARM_PERIOD_US;
+    s_folding_period_us += dt_us % FOLDING_ARM_PERIOD_US;
+    due = s_folding_period_us >= FOLDING_ARM_PERIOD_US || dt_us >= FOLDING_ARM_PERIOD_US;
+    s_folding_period_us %= FOLDING_ARM_PERIOD_US;
     for (i = 0u; i < FOLDING_ARM_AXIS_COUNT; ++i)
-        StepAxis(&s_arms[i], due, output_enabled);
+        StepAxis(&g_folding_arms[i], due, output_enabled);
 }

@@ -39,7 +39,7 @@ ID定义真源为shared/protocol/robot_can_ids.h，号段和扩展规则见[CAN�
 
 0x300（8B）：yaw(i16，0.01度，[-180,180))、pitch(i16，0.01度，[-90,90])、有效位(u8，bit0 yaw／bit1 pitch)、三字节0。yaw是IMU实际航向，数值增大为云台左转（俯视逆时针，2026-11-18 点选核对）；pitch由电机编码器和355度水平参考换算，不能用IMU pitch替代。抬头为正。
 
-0x301（8B）：绝对航向(i16，0.01度)、绝对仰角(i16，0.01度)、直线距离(u16，mm)、有效位(u8，bit0)、保留0(u8)。两个角度与0x300的同名姿态同一坐标系，是云台应指向的绝对角而不是相对偏角；距离0表示未提供。合法无目标覆盖为无效结果并立即退回遥控；非法内容保留旧合法目标时间。当前单目标，不包含图像时间同步。有效且接收年龄小于100ms时接管两轴运动目标，不参与发火。
+0x301（8B）：绝对航向(i16，0.01度)、绝对仰角(i16，0.01度)、直线距离(u16，mm)、有效位(u8，bit0目标有效、bit1视觉允许发射)、保留0(u8)。两个角度与0x300的同名姿态同一坐标系（C板用与回传相同的355度水平参考把仰角换算为编码器目标），是云台应指向的绝对角而不是相对偏角；距离0表示未提供。合法无目标帧覆盖旧目标，云台下一拍退出视觉接管；非法内容保留旧合法目标时间。当前单目标，不包含图像时间同步。目标有效且接收年龄小于100ms时接管两轴运动目标。发射机构按同一0x301与同一100ms时效读取bit1：本板收到且未超时则1允许、0禁止拨盘（左拨杆上档为第一道门）；没有收到或超时按小电脑离线处理，只按遥控发射；bit1与bit0无关。过期按帧身份锁存，微秒时间戳整圈回绕不使旧帧复活。右拨杆STOP使发射机构三台电机零输出并清除解锁。
 
 通用全向轮步兵云台提供 CAN1 单次角度回显诊断。
 
@@ -50,7 +50,7 @@ ID定义真源为shared/protocol/robot_can_ids.h，号段和扩展规则见[CAN�
 
 均为 DLC8、小端：`u16 tag=0xD647`、`u16 token`、`i16 yaw`、`i16 pitch`。角度单位 0.01°，Yaw `[-180°, 180°)`，Pitch `[-90°, 90°]`。格式或范围非法时不回显。只处理新的 Board 接收序号，回显含同一 token、Yaw、Pitch。诊断请求不更新 `0x301` 目标队列，也不改变电机控制状态。`0x300` 姿态回传保持原协议。
 
-RobotKinematics输出SI角度副本，RobotLink收发消息并发布目标。GimbalControl通过RobotLink_GetAutoAimTarget(RobotLinkAutoAimTarget_t *)读取长度1队列副本作为唯一消费者；Host目录另导出同一副本供观测。读取不取走数据、不刷新rx_timestamp_us；是否新鲜由消费者决定。RobotLink仍是通用整机通信模块，解码本身不直接控制电机；接管判断在GimbalControl，且不发火。
+RobotKinematics输出SI角度副本，RobotLink收发消息并发布目标。GimbalControl通过RobotLink_GetAutoAimTarget(RobotLinkAutoAimTarget_t *)读取长度1队列副本作为两轴目标消费者，ShooterControl读取同一副本的fire_allowed作为拨盘许可；Host目录另导出同一副本供观测。读取不取走数据、不刷新rx_timestamp_us；是否新鲜由消费者决定。RobotLink仍是通用整机通信模块，解码本身不直接控制电机；目标接管判断在GimbalControl，拨盘许可判断在ShooterControl。
 
 ## 云台显示状态与底盘比赛UI
 
@@ -155,7 +155,7 @@ if (RobotLink_GetRefereeData(&referee) &&
 }
 ```
 
-Device只解析；RobotLink只交换数据。开火条件、热量预算、功率预算及模式仍由各自业务决定。本轮不增加发射控制或开火许可判断，也不改变运动目标、实车PID或上位机目录。底盘新增的RefereeRx在system_startup静态创建，优先级4、栈512 words；云台未增加任务。底盘CAN每路TX预分配容量为6个ID，种子／云台仍为4；RX均为16。
+Device只解析；RobotLink只交换数据。开火条件、热量预算、功率预算及模式仍由各自业务决定。裁判转发消息与视觉目标分别存放，转发本身不授予输出许可。底盘新增的RefereeRx在system_startup静态创建，优先级4、栈512 words；云台未增加任务。底盘CAN每路TX预分配容量为6个ID，种子／云台仍为4；RX均为16。
 
 ## 图传遥控输入与裁判UI基础能力
 

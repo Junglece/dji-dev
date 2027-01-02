@@ -11,7 +11,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-/* 整机控制任务：自己拥有循环和每拍顺序；通信任务只负责收发。 */
+/* 控制拍先读操作指令和上一拍发布的板间数据，提交电机输出后再收发整机消息。 */
 void Control_Task(void *argument)
 {
     (void)argument;
@@ -33,7 +33,7 @@ void Control_Task(void *argument)
         ShooterControl_Step(now_us, dt_us, SystemState_OutputAllowed());
         RobotKinematics_Step(); /* 只发布实际角度，不改变运动目标。 */
         ChassisCommand_Step(SystemState_OutputAllowed());
-        /* 全部运动模块算完后提交；重读开关，维护态不提交旧的非零输出。 */
+        /* 提交前重读系统阶段，避免进入维护后仍提交旧输出。这里不判断遥控档位。 */
         output_enabled = SystemState_OutputAllowed();
         (void)DjiMotor_Submit(output_enabled, 0);
         RobotLink_Send(now_us, SystemState_OutputAllowed());

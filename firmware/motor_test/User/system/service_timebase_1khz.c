@@ -8,7 +8,7 @@
 
 static TaskHandle_t s_control_task;
 static volatile uint32_t s_tick_timestamp_us;
-static volatile ServiceTimebase1kHzDiag_t s_diag;
+volatile ServiceTimebase1kHzDiag_t g_control_timing_diag;
 static uint32_t s_last_tick_us;
 static uint8_t s_last_tick_valid;
 
@@ -20,7 +20,7 @@ int ServiceTimebase1kHz_Start(void)
     s_control_task = xTaskGetCurrentTaskHandle();
     if (!BoardSystem_StartControlTimer())
     {
-        ++s_diag.start_failures;
+        ++g_control_timing_diag.start_failures;
         return 0;
     }
     return 1;
@@ -31,7 +31,7 @@ void ServiceTimebase1kHz_NotifyFromISR(void)
 {
     BaseType_t woken = pdFALSE;
     s_tick_timestamp_us = SystemTimebase_NowUs();
-    ++s_diag.tick_notifications;
+    ++g_control_timing_diag.tick_notifications;
     if (s_control_task != 0)
     {
         vTaskNotifyGiveFromISR(s_control_task, &woken);
@@ -53,27 +53,27 @@ void ServiceTimebase1kHz_Wait(uint32_t *now_us, uint32_t *dt_us)
     taskEXIT_CRITICAL();
 
     if (count > 1u)
-        s_diag.missed_periods += count - 1u;
-    ++s_diag.periods_run;
+        g_control_timing_diag.missed_periods += count - 1u;
+    ++g_control_timing_diag.periods_run;
     *now_us = SystemTimebase_NowUs();
     *dt_us = s_last_tick_valid ? tick_us - s_last_tick_us : 0u;
     s_last_tick_us = tick_us;
     s_last_tick_valid = 1u;
-    s_diag.last_dt_us = *dt_us;
-    if (*dt_us > s_diag.max_dt_us)
-        s_diag.max_dt_us = *dt_us;
-    s_diag.last_release_latency_us = *now_us - tick_us;
-    if (s_diag.last_release_latency_us > s_diag.max_release_latency_us)
-        s_diag.max_release_latency_us = s_diag.last_release_latency_us;
+    g_control_timing_diag.last_dt_us = *dt_us;
+    if (*dt_us > g_control_timing_diag.max_dt_us)
+        g_control_timing_diag.max_dt_us = *dt_us;
+    g_control_timing_diag.last_release_latency_us = *now_us - tick_us;
+    if (g_control_timing_diag.last_release_latency_us > g_control_timing_diag.max_release_latency_us)
+        g_control_timing_diag.max_release_latency_us = g_control_timing_diag.last_release_latency_us;
 }
 
 /* 一拍业务执行后只记录耗时，不在控制路径扫描任务栈。 */
 void ServiceTimebase1kHz_EndPeriod(uint32_t started_us)
 {
     uint32_t exec_us = SystemTimebase_NowUs() - started_us;
-    s_diag.last_exec_us = exec_us;
-    if (exec_us > s_diag.max_exec_us)
-        s_diag.max_exec_us = exec_us;
+    g_control_timing_diag.last_exec_us = exec_us;
+    if (exec_us > g_control_timing_diag.max_exec_us)
+        g_control_timing_diag.max_exec_us = exec_us;
 }
 
 /* 任务上下文复制时序诊断；栈扫描在临界区外按需执行。 */
@@ -82,7 +82,7 @@ void ServiceTimebase1kHz_GetDiagnostics(ServiceTimebase1kHzDiag_t *out)
     if (out != 0)
     {
         taskENTER_CRITICAL();
-        memcpy(out, (const void *)&s_diag, sizeof(*out));
+        memcpy(out, (const void *)&g_control_timing_diag, sizeof(*out));
         taskEXIT_CRITICAL();
         out->stack_free_words = s_control_task ? (uint32_t)uxTaskGetStackHighWaterMark(s_control_task) : 0u;
     }

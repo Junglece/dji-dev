@@ -38,10 +38,10 @@ static const struct
     {{1u, DJI_MOTOR_M, 3u}, CHASSIS_WHEEL4_DIRECTION, {0.004f, 0, 0}, {1.0f, 0, 0}}  /* RF */
 };
 
-static ChassisControlDiag_t s_diag;
+ChassisControlDiag_t g_chassis_diag;
 static float s_wz_applied;
-static int s_init_result = -99;
-static ChassisPowerConfig_t s_power_config;
+static int s_chassis_init_result = -99;
+ChassisPowerConfig_t g_chassis_power_config;
 
 /* ===== 内部旋转斜坡和功率处理 ===== */
 /* 按实测dt限制Wz变化率，并限制本底盘接受的最高旋转请求。 */
@@ -121,15 +121,15 @@ static void ChassisControl_DriveWheels(const RobotLinkCommand_t *command, uint32
             target[i] *= scale;
         }
     }
-    s_diag.scale = scale;
-    s_diag.applied_wz_rad_s = wz;
+    g_chassis_diag.scale = scale;
+    g_chassis_diag.applied_wz_rad_s = wz;
 
     /* 写目标并算这一拍。 */
     for (i = 0u; i < CHASSIS_WHEEL_COUNT; i++)
     {
         /* 转子侧PID仍用原始反馈；安装方向只映射目标，不单独翻输出。 */
         target[i] *= (float)s_wheels[i].direction;
-        s_diag.target_rotor_rad_s[i] = target[i];
+        g_chassis_diag.target_rotor_rad_s[i] = target[i];
         (void)DjiMotor_SetPidSpeed(s_wheels[i].address, target[i], dt_us);
     }
 }
@@ -140,10 +140,10 @@ int ChassisControl_Init(void)
 {
     uint8_t i;
 
-    s_init_result = -99;
-    s_diag = (ChassisControlDiag_t){0};
-    s_power_config.limit_w = CHASSIS_POWER_LIMIT_W;
-    s_power_config.enabled = CHASSIS_POWER_LIMIT_ENABLED;
+    s_chassis_init_result = -99;
+    g_chassis_diag = (ChassisControlDiag_t){0};
+    g_chassis_power_config.limit_w = CHASSIS_POWER_LIMIT_W;
+    g_chassis_power_config.enabled = CHASSIS_POWER_LIMIT_ENABLED;
     for (i = 0u; i < CHASSIS_WHEEL_COUNT; i++)
     {
         DjiMotorConfig_t config = s_wheel_defaults;
@@ -152,19 +152,19 @@ int ChassisControl_Init(void)
         config.position_pid = s_wheels[i].position_pid;
         if (!DjiMotor_Init(s_wheels[i].address, DJI_MOTOR_M3508_C620, DJI_MOTOR_DRIVE_CURRENT, &config))
         {
-            s_init_result = -1;
+            s_chassis_init_result = -1;
             return -1;
         }
     }
     s_wz_applied = 0.0f;
-    s_init_result = 0;
+    s_chassis_init_result = 0;
     return 0;
 }
 
 /* 返回启动结果，供主机读取，不在运行期重试初始化。 */
 int ChassisControl_InitResult(void)
 {
-    return s_init_result;
+    return s_chassis_init_result;
 }
 
 /* 消费本拍已接收的运动命令，计算四轮输出；不读CAN或解释线格式。 */
@@ -176,7 +176,7 @@ void ChassisControl_Step(uint32_t now_us, uint32_t dt_us, int output_allowed)
     uint8_t i;
     int enabled;
 
-    s_diag.steps++;
+    g_chassis_diag.steps++;
 
     /* 取RobotLink的合法命令副本，读取不改变原始接收时间。 */
     (void)RobotLink_GetCommand(&command);
@@ -186,8 +186,8 @@ void ChassisControl_Step(uint32_t now_us, uint32_t dt_us, int output_allowed)
         /* 帧可能在本拍开始之后到达，必须用读取之后的时刻计算年龄。 */
         age_ms = (SystemTimebase_NowUs() - command.rx_timestamp_us) / 1000u;
     }
-    s_diag.age_ms = (float)age_ms;
-    if (s_init_result != 0)
+    g_chassis_diag.age_ms = (float)age_ms;
+    if (s_chassis_init_result != 0)
     {
         return; /* 电机失败不阻断板间接收与主机观测。 */
     }
@@ -197,22 +197,22 @@ void ChassisControl_Step(uint32_t now_us, uint32_t dt_us, int output_allowed)
     if (command.valid == 0u)
     {
         enabled = 0;
-        s_diag.zero_cmd_invalid++;
+        g_chassis_diag.zero_cmd_invalid++;
     }
     else if (age_ms >= CHASSIS_CMD_TIMEOUT_MS)
     {
         RobotLink_ExpireCommand();
         enabled = 0;
-        s_diag.zero_cmd_timeout++;
+        g_chassis_diag.zero_cmd_timeout++;
     }
     else if ((command.flags & ROBOT_LINK_FLAG_MOTION_ENABLE) == 0u)
     {
         enabled = 0;
-        s_diag.zero_cmd_flag++;
+        g_chassis_diag.zero_cmd_flag++;
     }
     else if (output_allowed == 0)
     {
-        s_diag.zero_cmd_gate++;
+        g_chassis_diag.zero_cmd_gate++;
     }
 
     /* 逐台读取最新反馈；旧帧仍按原CAN接收时间判断年龄。 */
@@ -225,20 +225,20 @@ void ChassisControl_Step(uint32_t now_us, uint32_t dt_us, int output_allowed)
     if (enabled == 0)
     {
         s_wz_applied = 0.0f;
-        s_diag.scale = 0.0f;
-        s_diag.applied_wz_rad_s = 0.0f;
-        s_diag.enabled = 0u;
+        g_chassis_diag.scale = 0.0f;
+        g_chassis_diag.applied_wz_rad_s = 0.0f;
+        g_chassis_diag.enabled = 0u;
         for (i = 0u; i < CHASSIS_WHEEL_COUNT; i++)
         {
-            s_diag.target_rotor_rad_s[i] = 0.0f;
+            g_chassis_diag.target_rotor_rad_s[i] = 0.0f;
             DjiMotor_Stop(s_wheels[i].address);
         }
         ChassisControl_ApplyPowerLimit();
         return;
     }
 
-    s_diag.active_steps++;
-    s_diag.enabled = 1u;
+    g_chassis_diag.active_steps++;
+    g_chassis_diag.enabled = 1u;
 
     ChassisControl_DriveWheels(&command, dt_us);
     /* 全部PID算完后处理四轮总功率；CAN提交仍在task_control。 */
@@ -252,7 +252,7 @@ int ChassisControl_SetPowerLimit(float limit_w)
     if (!isfinite(limit_w) || limit_w < 0.0f || limit_w > CHASSIS_POWER_LIMIT_MAX_W)
         return 0;
     taskENTER_CRITICAL();
-    s_power_config.limit_w = limit_w;
+    g_chassis_power_config.limit_w = limit_w;
     taskEXIT_CRITICAL();
     return 1;
 }
@@ -262,7 +262,7 @@ int ChassisControl_SetPowerLimitEnabled(int enabled)
 {
     if (enabled != 0 && enabled != 1) return 0;
     taskENTER_CRITICAL();
-    s_power_config.enabled = (uint8_t)enabled;
+    g_chassis_power_config.enabled = (uint8_t)enabled;
     taskEXIT_CRITICAL();
     return 1;
 }
@@ -272,7 +272,7 @@ void ChassisControl_GetPowerConfig(ChassisPowerConfig_t *out)
 {
     if (!out) return;
     taskENTER_CRITICAL();
-    *out = s_power_config;
+    *out = g_chassis_power_config;
     taskEXIT_CRITICAL();
 }
 
@@ -282,7 +282,7 @@ void ChassisControl_Submit(int output_allowed)
     DjiMotorPowerResult_t power;
     (void)DjiMotor_Submit(output_allowed, &power);
     taskENTER_CRITICAL();
-    s_diag.power = power;
+    g_chassis_diag.power = power;
     taskEXIT_CRITICAL();
 }
 
@@ -292,7 +292,7 @@ void ChassisControl_GetDiag(ChassisControlDiag_t *out)
     if (out != 0)
     {
         taskENTER_CRITICAL();
-        *out = s_diag;
+        *out = g_chassis_diag;
         taskEXIT_CRITICAL();
     }
 }
@@ -303,12 +303,12 @@ int ChassisControl_GetMotorView(uint8_t index, ChassisMotorView_t *out)
     DjiMotorStateData_t st;
     DjiMotorOutputData_t ot;
 
-    if ((out == 0) || (index >= CHASSIS_WHEEL_COUNT) || s_init_result != 0)
+    if ((out == 0) || (index >= CHASSIS_WHEEL_COUNT) || s_chassis_init_result != 0)
     {
         return 0;
     }
     taskENTER_CRITICAL();
-    out->target_rotor_rad_s = s_diag.target_rotor_rad_s[index];
+    out->target_rotor_rad_s = g_chassis_diag.target_rotor_rad_s[index];
     out->meas_speed_rad_s = 0.0f;
     out->command_raw = 0.0f;
     out->requested_command_raw = 0.0f;

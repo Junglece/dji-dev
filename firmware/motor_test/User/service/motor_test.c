@@ -6,18 +6,18 @@
 #include <string.h>
 
 /* ADD binds the selected model to one of eight fixed addresses; REMOVE releases it. */
-static DjiMotorAddress_t s_members[MOTOR_TEST_SLOTS];
-static uint8_t s_configured[MOTOR_TEST_SLOTS], s_modes[MOTOR_TEST_SLOTS];
-static uint8_t s_models[MOTOR_TEST_SLOTS];
+static DjiMotorAddress_t s_motor_test_members[MOTOR_TEST_SLOTS];
+static uint8_t s_motor_test_configured[MOTOR_TEST_SLOTS], s_motor_test_modes[MOTOR_TEST_SLOTS];
+static uint8_t s_motor_test_models[MOTOR_TEST_SLOTS];
 /* 仅暂停期间保留恢复意图；活动目标仍唯一归Device，不跟随Host连接寿命。 */
 static struct
 {
     uint8_t stopped, mode;
     float target;
-} s_pause[MOTOR_TEST_SLOTS];
-static StaticQueue_t s_snapshot_control;
-static uint8_t s_snapshot_storage[sizeof(MotorTestSnapshot_t)];
-static QueueHandle_t s_snapshot_queue;
+} s_motor_test_pause[MOTOR_TEST_SLOTS];
+static StaticQueue_t s_motor_test_queue_control;
+MotorTestSnapshot_t g_motor_test_latest;
+static QueueHandle_t s_motor_test_queue;
 
 /* 所有目标都是转子侧；6020位置环使用单圈绝对角。 */
 static DjiMotorConfig_t DefaultConfig(unsigned model)
@@ -52,15 +52,15 @@ static int IsOnline(DjiMotorAddress_t motor)
 static uint8_t Pause(unsigned slot)
 {
     DjiMotorControlData_t control;
-    if (!s_pause[slot].stopped)
+    if (!s_motor_test_pause[slot].stopped)
     {
-        if (!DjiMotor_GetControl(s_members[slot], &control)) return 4u;
-        s_pause[slot].mode = s_modes[slot];
-        s_pause[slot].target = s_modes[slot] == 2u ? control.target_position_rad : control.target_speed_rad_s;
+        if (!DjiMotor_GetControl(s_motor_test_members[slot], &control)) return 4u;
+        s_motor_test_pause[slot].mode = s_motor_test_modes[slot];
+        s_motor_test_pause[slot].target = s_motor_test_modes[slot] == 2u ? control.target_position_rad : control.target_speed_rad_s;
     }
-    if (!DjiMotor_SetPidSpeed(s_members[slot], 0.0f, 0u)) return 4u;
-    s_modes[slot] = 1u;
-    s_pause[slot].stopped = 1u;
+    if (!DjiMotor_SetPidSpeed(s_motor_test_members[slot], 0.0f, 0u)) return 4u;
+    s_motor_test_modes[slot] = 1u;
+    s_motor_test_pause[slot].stopped = 1u;
     return 0u;
 }
 
@@ -68,14 +68,14 @@ static uint8_t Pause(unsigned slot)
 static uint8_t Resume(unsigned slot)
 {
     int applied;
-    if (!s_pause[slot].stopped) return 0u;
-    if (!IsOnline(s_members[slot])) return 4u;
-    applied = s_pause[slot].mode == 2u ?
-        DjiMotor_SetPidPosition(s_members[slot], s_pause[slot].target, 0u) :
-        DjiMotor_SetPidSpeed(s_members[slot], s_pause[slot].target, 0u);
+    if (!s_motor_test_pause[slot].stopped) return 0u;
+    if (!IsOnline(s_motor_test_members[slot])) return 4u;
+    applied = s_motor_test_pause[slot].mode == 2u ?
+        DjiMotor_SetPidPosition(s_motor_test_members[slot], s_motor_test_pause[slot].target, 0u) :
+        DjiMotor_SetPidSpeed(s_motor_test_members[slot], s_motor_test_pause[slot].target, 0u);
     if (!applied) return 4u;
-    s_modes[slot] = s_pause[slot].mode;
-    s_pause[slot].stopped = 0u;
+    s_motor_test_modes[slot] = s_motor_test_pause[slot].mode;
+    s_motor_test_pause[slot].stopped = 0u;
     return 0u;
 }
 
@@ -83,15 +83,16 @@ static uint8_t Resume(unsigned slot)
 int MotorTest_Init(void)
 {
     unsigned slot;
-    if (s_snapshot_queue) return 0;
+    if (s_motor_test_queue) return 0;
     for (slot = 0u; slot < MOTOR_TEST_SLOTS; ++slot)
     {
-        s_models[slot] = slot < 4u ? DJI_MOTOR_M3508_C620 : DJI_MOTOR_GM6020;
-        s_members[slot] = (DjiMotorAddress_t){1u, slot < 4u ? DJI_MOTOR_M : DJI_MOTOR_GM,
+        s_motor_test_models[slot] = slot < 4u ? DJI_MOTOR_M3508_C620 : DJI_MOTOR_GM6020;
+        s_motor_test_members[slot] = (DjiMotorAddress_t){1u, slot < 4u ? DJI_MOTOR_M : DJI_MOTOR_GM,
                                            (uint8_t)(slot % 4u)};
     }
-    s_snapshot_queue = xQueueCreateStatic(1u, sizeof(MotorTestSnapshot_t), s_snapshot_storage, &s_snapshot_control);
-    return s_snapshot_queue != 0;
+    s_motor_test_queue = xQueueCreateStatic(1u, sizeof(g_motor_test_latest),
+                                            (uint8_t *)&g_motor_test_latest, &s_motor_test_queue_control);
+    return s_motor_test_queue != 0;
 }
 
 /* 命令只在控制拍开始应用；配置表重绑与后续计算/组提交由同一个任务顺序持有。 */
@@ -99,11 +100,11 @@ uint8_t MotorTest_Apply(const MotorTestCommand_t *command)
 {
     unsigned slot;
     DjiMotorAddress_t motor;
-    if (!s_snapshot_queue || !command) return 4u;
+    if (!s_motor_test_queue || !command) return 4u;
     if (command->operation == MOTOR_TEST_STOP_ALL)
     {
         for (slot = 0u; slot < MOTOR_TEST_SLOTS; ++slot)
-            if (s_configured[slot])
+            if (s_motor_test_configured[slot])
                 if (Pause(slot)) return 4u;
         return 0u;
     }
@@ -111,7 +112,7 @@ uint8_t MotorTest_Apply(const MotorTestCommand_t *command)
     {
         unsigned resumed = 0u;
         for (slot = 0u; slot < MOTOR_TEST_SLOTS; ++slot)
-            if (s_configured[slot] && s_pause[slot].stopped && IsOnline(s_members[slot]))
+            if (s_motor_test_configured[slot] && s_motor_test_pause[slot].stopped && IsOnline(s_motor_test_members[slot]))
             {
                 if (Resume(slot)) return 4u;
                 ++resumed;
@@ -119,26 +120,26 @@ uint8_t MotorTest_Apply(const MotorTestCommand_t *command)
         return resumed ? 0u : 4u;
     }
     slot = (command->model == DJI_MOTOR_GM6020 ? 4u : 0u) + command->slot;
-    motor = s_members[slot];
+    motor = s_motor_test_members[slot];
     if (command->operation == MOTOR_TEST_ADD)
     {
         DjiMotorConfig_t defaults;
-        if (s_configured[slot]) return 8u;
+        if (s_motor_test_configured[slot]) return 8u;
         if ((command->mode != 1u && command->mode != 2u) ||
             (command->mode == 2u && command->model != DJI_MOTOR_GM6020)) return 5u;
         defaults = DefaultConfig(command->model);
         if (!DjiMotor_Init(motor, (DjiMotorModel_e)command->model,
                 command->model == DJI_MOTOR_GM6020 ? DJI_MOTOR_DRIVE_VOLTAGE : DJI_MOTOR_DRIVE_CURRENT,
                 &defaults)) return 4u;
-        s_models[slot] = command->model;
-        s_modes[slot] = command->mode;
-        s_configured[slot] = 1u;
-        s_pause[slot].stopped = 1u;
-        s_pause[slot].mode = command->mode;
-        s_pause[slot].target = 0.0f;
+        s_motor_test_models[slot] = command->model;
+        s_motor_test_modes[slot] = command->mode;
+        s_motor_test_configured[slot] = 1u;
+        s_motor_test_pause[slot].stopped = 1u;
+        s_motor_test_pause[slot].mode = command->mode;
+        s_motor_test_pause[slot].target = 0.0f;
         return 0u;
     }
-    if (!s_configured[slot] || s_models[slot] != command->model) return 4u;
+    if (!s_motor_test_configured[slot] || s_motor_test_models[slot] != command->model) return 4u;
     if (command->operation == MOTOR_TEST_STOP)
         return Pause(slot);
     if (command->operation == MOTOR_TEST_RESUME)
@@ -146,8 +147,8 @@ uint8_t MotorTest_Apply(const MotorTestCommand_t *command)
     if (command->operation == MOTOR_TEST_REMOVE)
     {
         DjiMotor_Deinit(motor);
-        s_configured[slot] = 0u;
-        memset(&s_pause[slot], 0, sizeof(s_pause[slot]));
+        s_motor_test_configured[slot] = 0u;
+        memset(&s_motor_test_pause[slot], 0, sizeof(s_motor_test_pause[slot]));
         return 0u;
     }
     if (!IsOnline(motor)) return 4u;
@@ -162,20 +163,20 @@ uint8_t MotorTest_Apply(const MotorTestCommand_t *command)
                 !DjiMotor_SetPidPosition(motor, state.motor_single_turn_rad, 0u)) return 4u;
         }
         else if (!DjiMotor_SetPidSpeed(motor, 0.0f, 0u)) return 4u;
-        s_modes[slot] = command->mode;
-        s_pause[slot].stopped = 0u;
+        s_motor_test_modes[slot] = command->mode;
+        s_motor_test_pause[slot].stopped = 0u;
         return 0u;
     }
     if (command->operation == MOTOR_TEST_TARGET)
     {
-        if (!(s_modes[slot] == 2u ? DjiMotor_SetPidPosition(motor, command->target, 0u) :
+        if (!(s_motor_test_modes[slot] == 2u ? DjiMotor_SetPidPosition(motor, command->target, 0u) :
             DjiMotor_SetPidSpeed(motor, command->target, 0u))) return 5u;
-        s_pause[slot].stopped = 0u;
+        s_motor_test_pause[slot].stopped = 0u;
         return 0u;
     }
     if (command->operation == MOTOR_TEST_SPEED_PID)
         return DjiMotor_SetPid(motor, DJI_MOTOR_SPEED_PID, command->pid.kp, command->pid.ki, command->pid.kd) ? 0u : 5u;
-    if (command->operation == MOTOR_TEST_POSITION_PID && s_modes[slot] == 2u)
+    if (command->operation == MOTOR_TEST_POSITION_PID && s_motor_test_modes[slot] == 2u)
         return DjiMotor_SetPid(motor, DJI_MOTOR_POSITION_PID, command->pid.kp, command->pid.ki, command->pid.kd) ? 0u : 5u;
     return 5u;
 }
@@ -185,18 +186,18 @@ void MotorTest_Step(uint32_t now_us, uint32_t dt_us, int output_enabled)
 {
     MotorTestSnapshot_t snapshot = {0};
     unsigned slot;
-    if (!s_snapshot_queue) return;
+    if (!s_motor_test_queue) return;
     snapshot.timestamp_us = now_us;
     for (slot = 0u; slot < MOTOR_TEST_SLOTS; ++slot)
     {
-        DjiMotorAddress_t motor = s_members[slot];
+        DjiMotorAddress_t motor = s_motor_test_members[slot];
         DjiMotorControlData_t control;
         DjiMotorStateData_t state;
         DjiMotorOutputData_t output;
         MotorTestEntry_t *entry = &snapshot.entries[slot];
-        entry->configured = s_configured[slot];
-        entry->model = s_models[slot];
-        entry->mode = s_modes[slot];
+        entry->configured = s_motor_test_configured[slot];
+        entry->model = s_motor_test_models[slot];
+        entry->mode = s_motor_test_modes[slot];
         if (!entry->configured) continue;
 
         (void)DjiMotor_UpdateFeedback(motor);
@@ -212,7 +213,7 @@ void MotorTest_Step(uint32_t now_us, uint32_t dt_us, int output_enabled)
         if (DjiMotor_GetControl(motor, &control))
         {
             entry->target = entry->mode == 2u ? control.target_position_rad : control.target_speed_rad_s;
-            entry->running = !s_pause[slot].stopped && control.mode != DJI_MOTOR_STOP;
+            entry->running = !s_motor_test_pause[slot].stopped && control.mode != DJI_MOTOR_STOP;
             entry->speed_pid = control.speed_pid;
             entry->position_pid = control.position_pid;
         }
@@ -226,11 +227,11 @@ void MotorTest_Step(uint32_t now_us, uint32_t dt_us, int output_enabled)
                 state.motor_single_turn_rad : state.motor_position_rad;
         }
     }
-    (void)xQueueOverwrite(s_snapshot_queue, &snapshot);
+    (void)xQueueOverwrite(s_motor_test_queue, &snapshot);
 }
 
 /* 多个Host读取者获得各自副本，不取走结果、不更新接收年龄。 */
 int MotorTest_GetSnapshot(MotorTestSnapshot_t *out)
 {
-    return s_snapshot_queue && out && xQueuePeek(s_snapshot_queue, out, 0u) == pdPASS;
+    return s_motor_test_queue && out && xQueuePeek(s_motor_test_queue, out, 0u) == pdPASS;
 }

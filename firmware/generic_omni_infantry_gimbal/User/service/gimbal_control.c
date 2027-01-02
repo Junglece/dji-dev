@@ -67,12 +67,12 @@ typedef struct
     uint8_t tracking, online;
 } GimbalPitchState_t;
 
-static GimbalYawState_t s_yaw = {.motor = {0u, DJI_MOTOR_GM, 0u}}; /* CAN1，电调1 */
-static GimbalPitchState_t s_pitch = {
+GimbalYawState_t g_gimbal_yaw = {.motor = {0u, DJI_MOTOR_GM, 0u}}; /* CAN1，电调1 */
+GimbalPitchState_t g_gimbal_pitch = {
     .motor = {1u, DJI_MOTOR_GM, 1u}, .gravity_ff_scale = PITCH_GRAVITY_FF_DEFAULT_SCALE
 }; /* CAN2，电调2 */
-static int s_initialized;
-static uint8_t s_aim_active; /* 本拍两轴目标来自小电脑绝对目标，不是遥控积分。 */
+static int s_gimbal_initialized;
+static uint8_t s_gimbal_aim_active; /* 本拍两轴目标来自小电脑绝对目标，不是遥控积分。 */
 
 /* ===== 圆周角度与 PID ===== */
 /* 圆周量取最短差，普通速度量直接相减。 */
@@ -162,7 +162,7 @@ static float GimbalControl_WrapAngle(float angle)
     return angle < 0.0f ? angle + YAW_TWO_PI : angle;
 }
 
-/* 有符号最短圆周差(-pi,pi]，用于目标超前限幅判据。 */
+/* 折算到 [-π, π]，恰好半圈时保留原差值的符号。 */
 static float GimbalControl_WrapSigned(float angle)
 {
     angle = fmodf(angle, YAW_TWO_PI);
@@ -183,24 +183,24 @@ static void YawControl_Step(GimbalYawControl_t *control, float position_rad, flo
     if (enabled)
     {
         float dt_s = (float)dt_us * 0.000001f;
-        control->speed_reference_rad_s = GimbalPid_Step(&s_yaw.position_history, &control->position_pid,
+        control->speed_reference_rad_s = GimbalPid_Step(&g_gimbal_yaw.position_history, &control->position_pid,
             control->heading_target_rad, position_rad, dt_s, YAW_MAX_SPEED_RAD_S, YAW_TWO_PI);
-        pid_output = GimbalPid_Step(&s_yaw.speed_history, &control->speed_pid, control->speed_reference_rad_s,
+        pid_output = GimbalPid_Step(&g_gimbal_yaw.speed_history, &control->speed_pid, control->speed_reference_rad_s,
             speed_rad_s, dt_s, 1.0f, 0.0f);
     }
     if (!enabled || !isfinite(pid_output))
     {
-        GimbalPid_Reset(&s_yaw.speed_history);
-        GimbalPid_Reset(&s_yaw.position_history);
+        GimbalPid_Reset(&g_gimbal_yaw.speed_history);
+        GimbalPid_Reset(&g_gimbal_yaw.position_history);
         pid_output = 0.0f;
     }
     if (enabled)
-        (void)DjiMotor_SetEffort(s_yaw.motor, pid_output);
+        (void)DjiMotor_SetEffort(g_gimbal_yaw.motor, pid_output);
     else
-        DjiMotor_Stop(s_yaw.motor);
+        DjiMotor_Stop(g_gimbal_yaw.motor);
 }
 
-/* 目标只在测得的40度行程内变化；最高/最低不是按原始数值大小排序。 */
+/* 按单圈编码器的有符号角限位，跨过编码器零点时仍保持行程连续。 */
 static float PitchControl_LimitTarget(float angle)
 {
     if (angle < PITCH_HIGHEST_RAD) return PITCH_HIGHEST_RAD;
@@ -209,7 +209,8 @@ static float PitchControl_LimitTarget(float angle)
 }
 
 /* 右竖杆改变位置目标的速度，回中保持；首次运行从当前绝对角开始。
- * 小电脑目标直接写入绝对机械仰角，抬头为正，与内部signed行程方向相反。 */
+ * 视觉仰角与姿态回传共用ROBOT_PITCH_HORIZONTAL_RAD/ROBOT_PITCH_DIRECTION水平参考，
+ * 先换算成编码器有符号角再限行程。 */
 static float PitchControl_Step(const OperatorCommand_t *input, int aiming, float aim_pitch_rad,
                                uint32_t dt_us, int output_enabled)
 {
@@ -223,26 +224,29 @@ static float PitchControl_Step(const OperatorCommand_t *input, int aiming, float
         float absolute_target;
         if (aiming)
         {
-            s_pitch.target_signed_rad = PitchControl_LimitTarget(-aim_pitch_rad);
-            s_pitch.tracking = 1u; /* 退出自瞄后从该目标继续，不回落到实测角。 */
+            /* 与RobotKinematics的回传互逆：编码器角 = 水平参考 + 方向 * 机械仰角。 */
+            g_gimbal_pitch.target_signed_rad = PitchControl_LimitTarget(
+                GimbalControl_WrapSigned(ROBOT_PITCH_HORIZONTAL_RAD +
+                                         ROBOT_PITCH_DIRECTION * aim_pitch_rad));
+            g_gimbal_pitch.tracking = 1u; /* 退出自瞄后从该目标继续，不回落到实测角。 */
         }
         else
         {
-            if (!s_pitch.tracking)
+            if (!g_gimbal_pitch.tracking)
             {
                 float angle = state.motor_single_turn_rad;
                 if (angle > 3.14159265359f) angle -= 6.28318530718f;
-                s_pitch.target_signed_rad = PitchControl_LimitTarget(angle);
-                s_pitch.tracking = 1u;
+                g_gimbal_pitch.target_signed_rad = PitchControl_LimitTarget(angle);
+                g_gimbal_pitch.tracking = 1u;
             }
-            s_pitch.target_signed_rad = PitchControl_LimitTarget(s_pitch.target_signed_rad + input->pitch_rate_rad_s * ((float)dt_us * 1e-6f));
+            g_gimbal_pitch.target_signed_rad = PitchControl_LimitTarget(g_gimbal_pitch.target_signed_rad + input->pitch_rate_rad_s * ((float)dt_us * 1e-6f));
         }
-        absolute_target = s_pitch.target_signed_rad < 0.0f ? s_pitch.target_signed_rad + 6.28318530718f : s_pitch.target_signed_rad;
+        absolute_target = g_gimbal_pitch.target_signed_rad < 0.0f ? g_gimbal_pitch.target_signed_rad + 6.28318530718f : g_gimbal_pitch.target_signed_rad;
         if (!aiming && input->mode == OPERATOR_FREE && dt_us != 0u)
         {
             float scale, angle = GimbalControl_WrapSigned(state.motor_single_turn_rad);
             taskENTER_CRITICAL();
-            scale = s_pitch.gravity_ff_scale;
+            scale = g_gimbal_pitch.gravity_ff_scale;
             taskEXIT_CRITICAL();
             if (scale > 0.0f && angle >= PITCH_HIGHEST_RAD && angle <= PITCH_LOWEST_RAD)
             {
@@ -250,13 +254,13 @@ static float PitchControl_Step(const OperatorCommand_t *input, int aiming, float
                     sinf(state.motor_single_turn_rad - ROBOT_PITCH_HORIZONTAL_RAD));
             }
         }
-        if (!DjiMotor_SetPidPositionWithFeedforward(s_pitch.motor, absolute_target, dt_us, feedforward))
+        if (!DjiMotor_SetPidPositionWithFeedforward(g_gimbal_pitch.motor, absolute_target, dt_us, feedforward))
             feedforward = 0.0f;
     }
     else
     {
-        s_pitch.tracking = 0u;
-        DjiMotor_Stop(s_pitch.motor);
+        g_gimbal_pitch.tracking = 0u;
+        DjiMotor_Stop(g_gimbal_pitch.motor);
     }
     return feedforward;
 }
@@ -275,15 +279,15 @@ static int GimbalControl_AimReady(uint32_t now_us, RobotLinkAutoAimTarget_t *tar
 /* ===== 初始化与周期入口 ===== */
 int GimbalControl_Init(void)
 {
-    s_yaw.control.speed_pid = YAW_SPEED_PID_CONFIG;
-    s_yaw.control.position_pid = YAW_POSITION_PID_CONFIG;
-    GimbalPid_Reset(&s_yaw.speed_history);
-    GimbalPid_Reset(&s_yaw.position_history);
-    s_initialized = GimbalPid_IsConfigValid(&s_yaw.control.speed_pid, GIMBAL_SPEED_PID) &&
-                    GimbalPid_IsConfigValid(&s_yaw.control.position_pid, GIMBAL_POSITION_PID) &&
-                    DjiMotor_Init(s_yaw.motor, DJI_MOTOR_GM6020, DJI_MOTOR_DRIVE_VOLTAGE, &YAW_MOTOR_CONFIG) &&
-                    DjiMotor_Init(s_pitch.motor, DJI_MOTOR_GM6020, DJI_MOTOR_DRIVE_VOLTAGE, &PITCH_MOTOR_CONFIG);
-    return s_initialized;
+    g_gimbal_yaw.control.speed_pid = YAW_SPEED_PID_CONFIG;
+    g_gimbal_yaw.control.position_pid = YAW_POSITION_PID_CONFIG;
+    GimbalPid_Reset(&g_gimbal_yaw.speed_history);
+    GimbalPid_Reset(&g_gimbal_yaw.position_history);
+    s_gimbal_initialized = GimbalPid_IsConfigValid(&g_gimbal_yaw.control.speed_pid, GIMBAL_SPEED_PID) &&
+                    GimbalPid_IsConfigValid(&g_gimbal_yaw.control.position_pid, GIMBAL_POSITION_PID) &&
+                    DjiMotor_Init(g_gimbal_yaw.motor, DJI_MOTOR_GM6020, DJI_MOTOR_DRIVE_VOLTAGE, &YAW_MOTOR_CONFIG) &&
+                    DjiMotor_Init(g_gimbal_pitch.motor, DJI_MOTOR_GM6020, DJI_MOTOR_DRIVE_VOLTAGE, &PITCH_MOTOR_CONFIG);
+    return s_gimbal_initialized;
 }
 
 /* 两轴目标和PID仅在本模块推进；操作解释与底盘协调在各自模块完成。 */
@@ -296,15 +300,15 @@ void GimbalControl_Step(uint32_t now_us, uint32_t dt_us, int output_enabled)
     GimbalYawControl_t control;
     float measured_position = 0.0f, measured_speed = 0.0f, pitch_gravity_ff;
     int running, aiming;
-    if (!s_initialized) return; /* 初始化失败不控制，也不在周期内重试。 */
+    if (!s_gimbal_initialized) return; /* 初始化失败不控制，也不在周期内重试。 */
     (void)GimbalControl_GetYawControl(&control);
-    s_yaw.online = (uint8_t)DjiMotor_UpdateFeedback(s_yaw.motor);
-    s_pitch.online = (uint8_t)DjiMotor_UpdateFeedback(s_pitch.motor);
+    g_gimbal_yaw.online = (uint8_t)DjiMotor_UpdateFeedback(g_gimbal_yaw.motor);
+    g_gimbal_pitch.online = (uint8_t)DjiMotor_UpdateFeedback(g_gimbal_pitch.motor);
     (void)OperatorCommand_GetOutput(&input);
     /* STOP 期间仍判龄，恢复时不能使用已过期的采样。 */
     running = Bmi088_GetOutput(&imu) &&
         SampleAge_IsFresh(&imu_age, imu.timestamp_us, SystemTimebase_NowUs() - imu.timestamp_us, YAW_IMU_TIMEOUT_US) &&
-        s_yaw.online && input.mode != OPERATOR_STOP && output_enabled && (imu.attitude_flags & 1u) &&
+        g_gimbal_yaw.online && input.mode != OPERATOR_STOP && output_enabled && (imu.attitude_flags & 1u) &&
         isfinite(imu.euler_rad[2]) &&
         isfinite(imu.gyro_body_rad_s[2]);
     aiming = GimbalControl_AimReady(now_us, &aim) && running;
@@ -312,7 +316,7 @@ void GimbalControl_Step(uint32_t now_us, uint32_t dt_us, int output_enabled)
     {
         measured_position = GimbalControl_WrapAngle(YAW_IMU_DIRECTION * imu.euler_rad[2]);
         measured_speed = YAW_IMU_DIRECTION * imu.gyro_body_rad_s[2];
-        if (!s_yaw.running)
+        if (!g_gimbal_yaw.running)
         {
             control.heading_target_rad = measured_position; /* 无绝对目标时从当前朝向开始。 */
         }
@@ -335,31 +339,33 @@ void GimbalControl_Step(uint32_t now_us, uint32_t dt_us, int output_enabled)
     YawControl_Step(&control, measured_position, measured_speed, dt_us, running);
     pitch_gravity_ff = PitchControl_Step(&input, aiming, aim.pitch_rad, dt_us, output_enabled);
     taskENTER_CRITICAL();
-    s_yaw.running = (uint8_t)running;
-    s_aim_active = (uint8_t)aiming;
-    s_yaw.control.heading_target_rad = control.heading_target_rad;
-    s_yaw.control.speed_reference_rad_s = control.speed_reference_rad_s;
-    s_yaw.control.imu_heading_rad = measured_position;
-    s_yaw.control.imu_speed_rad_s = measured_speed;
-    s_yaw.control.imu_timestamp_us = running ? imu.timestamp_us : 0u;
-    s_pitch.gravity_ff_effort = pitch_gravity_ff;
+    g_gimbal_yaw.running = (uint8_t)running;
+    s_gimbal_aim_active = (uint8_t)aiming;
+    g_gimbal_yaw.control.heading_target_rad = control.heading_target_rad;
+    g_gimbal_yaw.control.speed_reference_rad_s = control.speed_reference_rad_s;
+    g_gimbal_yaw.control.imu_heading_rad = measured_position;
+    g_gimbal_yaw.control.imu_speed_rad_s = measured_speed;
+    g_gimbal_yaw.control.imu_timestamp_us = running ? imu.timestamp_us : 0u;
+    g_gimbal_pitch.gravity_ff_effort = pitch_gravity_ff;
     taskEXIT_CRITICAL();
 }
 
+/* 只更新 RAM 中的前馈比例，越界或非有限值不改变原设置。 */
 int GimbalControl_SetPitchGravityFeedforwardScale(float scale)
 {
     if (!(scale >= 0.0f && scale <= PITCH_GRAVITY_FF_MAX_SCALE)) return 0;
     taskENTER_CRITICAL();
-    s_pitch.gravity_ff_scale = scale;
+    g_gimbal_pitch.gravity_ff_scale = scale;
     taskEXIT_CRITICAL();
     return 1;
 }
 
+/* 一次复制当前配置和最近一拍的结果。调参后，新比例可能尚未参与控制计算。 */
 void GimbalControl_GetPitchGravityFeedforward(float *scale, float *effort)
 {
     taskENTER_CRITICAL();
-    *scale = s_pitch.gravity_ff_scale;
-    *effort = s_pitch.gravity_ff_effort;
+    *scale = g_gimbal_pitch.gravity_ff_scale;
+    *effort = g_gimbal_pitch.gravity_ff_effort;
     taskEXIT_CRITICAL();
 }
 
@@ -368,41 +374,46 @@ void GimbalControl_GetPitchGravityFeedforward(float *scale, float *effort)
 /* 复制APP惯性目标、速度参考与活动增益，不读取电机的effort请求。 */
 int GimbalControl_GetYawControl(GimbalYawControl_t *out)
 {
-    if (!s_initialized || !out) return 0;
+    if (!s_gimbal_initialized || !out) return 0;
     taskENTER_CRITICAL();
-    *out = s_yaw.control;
+    *out = g_gimbal_yaw.control;
     taskEXIT_CRITICAL();
     return 1;
 }
+/* 仅复制在线电机的编码器反馈，惯性航向见 Yaw 控制状态。 */
 int GimbalControl_GetYawState(DjiMotorStateData_t *out)
 {
-    return s_initialized && s_yaw.online && DjiMotor_GetState(s_yaw.motor, out);
+    return s_gimbal_initialized && g_gimbal_yaw.online && DjiMotor_GetState(g_gimbal_yaw.motor, out);
 }
+/* 复制电机库保存的输出，读取成功不代表电调已收到指令。 */
 int GimbalControl_GetYawOutput(DjiMotorOutputData_t *out)
 {
-    return s_initialized && DjiMotor_GetOutput(s_yaw.motor, out);
+    return s_gimbal_initialized && DjiMotor_GetOutput(g_gimbal_yaw.motor, out);
 }
+/* 只返回本拍在线的 Pitch 电机反馈，保留原 CAN 时间戳。 */
 int GimbalControl_GetPitchState(DjiMotorStateData_t *out)
 {
-    return s_initialized && s_pitch.online && DjiMotor_GetState(s_pitch.motor, out);
+    return s_gimbal_initialized && g_gimbal_pitch.online && DjiMotor_GetState(g_gimbal_pitch.motor, out);
 }
+/* 复制电机库的单圈目标和环路配置，角度参考为编码器零点。 */
 int GimbalControl_GetPitchControl(DjiMotorControlData_t *out)
 {
-    return s_initialized && DjiMotor_GetControl(s_pitch.motor, out);
+    return s_gimbal_initialized && DjiMotor_GetControl(g_gimbal_pitch.motor, out);
 }
+/* 复制最近一次输出，速度参考与实际转速分别保存在输出和反馈中。 */
 int GimbalControl_GetPitchOutput(DjiMotorOutputData_t *out)
 {
-    return s_initialized && DjiMotor_GetOutput(s_pitch.motor, out);
+    return s_gimbal_initialized && DjiMotor_GetOutput(g_gimbal_pitch.motor, out);
 }
 /* 返回Yaw当前是否具备运行条件，用于本拍跟随决策和观测。 */
 int GimbalControl_IsRunning(void)
 {
-    return s_yaw.running;
+    return g_gimbal_yaw.running;
 }
 /* 返回本拍是否用小电脑绝对目标；只表示输入来源，不授予输出许可。 */
 int GimbalControl_IsAutoAiming(void)
 {
-    return s_aim_active;
+    return s_gimbal_aim_active;
 }
 /* ===== 在线调参 ===== */
 
@@ -411,9 +422,9 @@ int GimbalControl_SetYawPidParameter(GimbalPidLoop_e loop, GimbalPidParameter_e 
 {
     GimbalPidConfig_t pid;
     int accepted;
-    if (!s_initialized || (unsigned)loop > GIMBAL_POSITION_PID) return 0;
+    if (!s_gimbal_initialized || (unsigned)loop > GIMBAL_POSITION_PID) return 0;
     taskENTER_CRITICAL();
-    pid = loop == GIMBAL_SPEED_PID ? s_yaw.control.speed_pid : s_yaw.control.position_pid;
+    pid = loop == GIMBAL_SPEED_PID ? g_gimbal_yaw.control.speed_pid : g_gimbal_yaw.control.position_pid;
     switch (field)
     {
     case GIMBAL_PID_KP: pid.kp = value; break;
@@ -427,8 +438,8 @@ int GimbalControl_SetYawPidParameter(GimbalPidLoop_e loop, GimbalPidParameter_e 
     accepted = GimbalPid_IsConfigValid(&pid, loop);
     if (accepted)
     {
-        if (loop == GIMBAL_SPEED_PID) s_yaw.control.speed_pid = pid;
-        else s_yaw.control.position_pid = pid;
+        if (loop == GIMBAL_SPEED_PID) g_gimbal_yaw.control.speed_pid = pid;
+        else g_gimbal_yaw.control.position_pid = pid;
     }
     taskEXIT_CRITICAL();
     return accepted;
@@ -439,13 +450,13 @@ int GimbalControl_SetPitchKp(DjiMotorPidLoop_e loop, float value)
     DjiMotorControlData_t control;
     DjiMotorPidConfig_t pid;
     int accepted = 0;
-    if (!s_initialized || (unsigned)loop > DJI_MOTOR_POSITION_PID) return 0;
+    if (!s_gimbal_initialized || (unsigned)loop > DJI_MOTOR_POSITION_PID) return 0;
     taskENTER_CRITICAL();
-    if (DjiMotor_GetControl(s_pitch.motor, &control))
+    if (DjiMotor_GetControl(g_gimbal_pitch.motor, &control))
     {
         pid = loop == DJI_MOTOR_SPEED_PID ? control.speed_pid : control.position_pid;
         pid.kp = value;
-        accepted = DjiMotor_SetPid(s_pitch.motor, loop, pid.kp, pid.ki, pid.kd);
+        accepted = DjiMotor_SetPid(g_gimbal_pitch.motor, loop, pid.kp, pid.ki, pid.kd);
     }
     taskEXIT_CRITICAL();
     return accepted;

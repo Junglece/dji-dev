@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* ===== 安装参考与配置格式 ===== */
-#define ROBOT_PITCH_HORIZONTAL_RAD 6.1959188446f /* 暂定水平参考355度。 */
+#define ROBOT_PITCH_HORIZONTAL_RAD 6.1959188446f /* 水平位置编码器角355度；反馈与视觉目标换算共用，待实物水平确认。 */
 #define ROBOT_PITCH_DIRECTION (-1.0f)           /* 编码器减小对应抬头。 */
 /* 首版仅计算角度，各安装平移按0处理，不输出已测量空间位置。 */
 

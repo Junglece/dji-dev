@@ -29,10 +29,10 @@ typedef struct
     uint32_t rx_responses;
 } HostLinkCounters_t;
 
-static BoardUartId_e s_host_uart = BOARD_UART_COUNT; /* 任务启动前无接收绑定。 */
+static BoardUartId_e s_host_rx_uart = BOARD_UART_COUNT; /* 任务启动前无接收绑定。 */
 static FrameParser_t s_parser;
 static uint32_t s_parser_progress_ms;
-static volatile HostLinkCounters_t s_counters;
+volatile HostLinkCounters_t g_host_rx_diag;
 
 /* 帧错误由链路回复；完整帧交给请求处理，链路只累计处理分类。 */
 static void HostLink_FeedByte(uint8_t byte)
@@ -43,14 +43,14 @@ static void HostLink_FeedByte(uint8_t byte)
     if (parsed > 0)
     {
         HostRequestResult_e result;
-        s_counters.frames_ok += 1u;
+        g_host_rx_diag.frames_ok += 1u;
         result = HostRequests_Handle(&frame);
         if (result == HOST_REQUEST_RESPONSE_IGNORED)
-            s_counters.rx_responses += 1u;
+            g_host_rx_diag.rx_responses += 1u;
         else if (result == HOST_REQUEST_OTA_REJECTED)
-            s_counters.err_state += 1u;
+            g_host_rx_diag.err_state += 1u;
         else if (result == HOST_REQUEST_UNKNOWN)
-            s_counters.unknown_msg_id += 1u;
+            g_host_rx_diag.unknown_msg_id += 1u;
         return;
     }
 
@@ -61,12 +61,12 @@ static void HostLink_FeedByte(uint8_t byte)
         /* 解析器在任何错误返回时都已按收到的头部填充字段，所以这里能回消息号。 */
         if (parsed == FRAME_ERR_CRC)
         {
-            s_counters.crc_errors += 1u;
+            g_host_rx_diag.crc_errors += 1u;
             status = PROTO_STATUS_ERR_CRC16;
         }
         else
         {
-            s_counters.length_errors += 1u;
+            g_host_rx_diag.length_errors += 1u;
             status = PROTO_STATUS_ERR_LENGTH;
         }
 
@@ -85,10 +85,10 @@ void HostLink_RxTask(void *argument)
     uint32_t budget;
     uint32_t frame_timeout_ms;
 
-    s_host_uart = *(const BoardUartId_e *)argument;
+    s_host_rx_uart = *(const BoardUartId_e *)argument;
     FrameParser_Init(&s_parser);
     s_parser_progress_ms = SystemTimebase_NowMs();
-    (void)UartRx_Init(s_host_uart); /* 武装 DMA + IDLE，并把通知目标设为本任务 */
+    (void)UartRx_Init(s_host_rx_uart); /* 武装 DMA + IDLE，并把通知目标设为本任务 */
 
     for (;;)
     {
@@ -105,15 +105,15 @@ void HostLink_RxTask(void *argument)
             uint32_t got;
             uint32_t index;
 
-            if (UartRx_Recover(s_host_uart))
+            if (UartRx_Recover(s_host_rx_uart))
             {
                 /* DMA恢复从偏移0开始；丢弃任何旧残帧，不能只依赖丢字节计数。 */
                 FrameParser_Init(&s_parser);
                 s_parser_progress_ms = SystemTimebase_NowMs();
             }
-            if (UartRx_RecoveryPending(s_host_uart))
+            if (UartRx_RecoveryPending(s_host_rx_uart))
                 break;
-            got = UartRx_Drain(s_host_uart, chunk, capacity, &lost);
+            got = UartRx_Drain(s_host_rx_uart, chunk, capacity, &lost);
 
             if (lost != 0u)
             {
@@ -134,13 +134,13 @@ void HostLink_RxTask(void *argument)
                     ((now - s_parser_progress_ms) >= frame_timeout_ms))
                 {
                     FrameParser_Init(&s_parser);
-                    s_counters.frame_timeouts += 1u;
+                    g_host_rx_diag.frame_timeouts += 1u;
                 }
                 s_parser_progress_ms = now;
             }
 
             /* 解析可能同步查询状态；先记接收量，让本批查询看见自己的字节。 */
-            s_counters.rx_bytes += got;
+            g_host_rx_diag.rx_bytes += got;
 
             for (index = 0u; index < got; ++index)
             {
@@ -157,7 +157,7 @@ void HostLink_RxTask(void *argument)
             }
         }
 
-        (void)ulTaskNotifyTake(pdTRUE, UartRx_RecoveryPending(s_host_uart)
+        (void)ulTaskNotifyTake(pdTRUE, UartRx_RecoveryPending(s_host_rx_uart)
                                           ? pdMS_TO_TICKS(HOST_LINK_RX_RECOVERY_MS)
                                           : portMAX_DELAY);
     }
@@ -174,18 +174,18 @@ void HostLink_GetDiagnostics(HostLinkDiag_t *out)
         return;
     }
 
-    UartRx_GetDiagnostics(s_host_uart, &rx);
+    UartRx_GetDiagnostics(s_host_rx_uart, &rx);
     UartTx_GetDiagnostics(&tx);
 
     taskENTER_CRITICAL();
-    out->rx_bytes = s_counters.rx_bytes;
-    out->frames_ok = s_counters.frames_ok;
-    out->crc_errors = s_counters.crc_errors;
-    out->length_errors = s_counters.length_errors;
-    out->frame_timeouts = s_counters.frame_timeouts;
-    out->unknown_msg_id = s_counters.unknown_msg_id;
-    out->err_state = s_counters.err_state;
-    out->rx_responses = s_counters.rx_responses;
+    out->rx_bytes = g_host_rx_diag.rx_bytes;
+    out->frames_ok = g_host_rx_diag.frames_ok;
+    out->crc_errors = g_host_rx_diag.crc_errors;
+    out->length_errors = g_host_rx_diag.length_errors;
+    out->frame_timeouts = g_host_rx_diag.frame_timeouts;
+    out->unknown_msg_id = g_host_rx_diag.unknown_msg_id;
+    out->err_state = g_host_rx_diag.err_state;
+    out->rx_responses = g_host_rx_diag.rx_responses;
     taskEXIT_CRITICAL();
 
     out->rx_hal_errors = rx.hal_errors;

@@ -9,15 +9,20 @@
 
 /* 常规链路交互帧最多127B；不实现图传链路的300B载荷。 */
 #define REFEREE_FRAME_BYTES 128u
-static BoardUartId_e s_uart = BOARD_UART_COUNT;
-static TaskHandle_t s_task;
-static QueueHandle_t s_output_queue;
-static StaticQueue_t s_output_control;
-static uint8_t s_output_storage[sizeof(RefereeOutput_t)];
-static struct
+static BoardUartId_e s_referee_port = BOARD_UART_COUNT;
+static TaskHandle_t s_referee_task;
+static QueueHandle_t s_referee_queue;
+static StaticQueue_t s_referee_queue_control;
+
+/* Watch 直接展开队列唯一载荷。业务读取走 GetOutput，以取得完整副本。 */
+RefereeOutput_t g_referee_latest;
+
+typedef struct
 {
     uint32_t frames, decoded_frames, ignored_frames, crc_errors, length_errors;
-} s_diagnostics;
+} RefereeParserDiag_t;
+
+RefereeParserDiag_t g_referee_diag;
 
 /* 显式小端读取，不使用packed结构体或未对齐指针。 */
 static uint16_t ReadU16(const uint8_t *p)
@@ -289,33 +294,33 @@ static void FeedByte(uint8_t byte, uint8_t *frame, uint16_t *count, RefereeOutpu
         if (*count < 5u) return;
         if (Crc8(frame, 4u) != frame[4])
         {
-            ++s_diagnostics.crc_errors;
+            ++g_referee_diag.crc_errors;
             goto discard_byte;
         }
         length = ReadU16(frame + 1);
         if (length > REFEREE_FRAME_BYTES - 9u)
         {
-            ++s_diagnostics.length_errors;
+            ++g_referee_diag.length_errors;
             goto discard_byte;
         }
         length += 9u;
         if (*count < length) return;
         if (Crc16(frame, length - 2u) != ReadU16(frame + length - 2u))
         {
-            ++s_diagnostics.crc_errors;
+            ++g_referee_diag.crc_errors;
             goto discard_byte;
         }
-        ++s_diagnostics.frames;
+        ++g_referee_diag.frames;
         {
             int decoded = DecodeMessage(ReadU16(frame + 5), frame + 7, length - 9u,
                                         SystemTimebase_NowUs(), output);
             if (decoded > 0)
             {
-                ++s_diagnostics.decoded_frames;
-                (void)xQueueOverwrite(s_output_queue, output);
+                ++g_referee_diag.decoded_frames;
+                (void)xQueueOverwrite(s_referee_queue, output);
             }
-            else if (decoded == 0) ++s_diagnostics.ignored_frames;
-            else ++s_diagnostics.length_errors;
+            else if (decoded == 0) ++g_referee_diag.ignored_frames;
+            else ++g_referee_diag.length_errors;
         }
         *count -= length;
         memmove(frame, frame + length, *count);
@@ -332,9 +337,9 @@ void Referee_Task(void *argument)
     uint8_t bytes[64], frame[REFEREE_FRAME_BYTES];
     uint16_t count = 0u;
     RefereeOutput_t output = {0};
-    s_task = xTaskGetCurrentTaskHandle();
-    s_uart = *(const BoardUartId_e *)argument;
-    if (!UartRx_Init(s_uart))
+    s_referee_task = xTaskGetCurrentTaskHandle();
+    s_referee_port = *(const BoardUartId_e *)argument;
+    if (!UartRx_Init(s_referee_port))
     {
         vTaskSuspend(0);
         return;
@@ -342,29 +347,30 @@ void Referee_Task(void *argument)
     for (;;)
     {
         uint32_t got, lost, i;
-        if (UartRx_Recover(s_uart)) count = 0u;
-        while ((got = UartRx_Drain(s_uart, bytes, sizeof(bytes), &lost)) != 0u)
+        if (UartRx_Recover(s_referee_port)) count = 0u;
+        while ((got = UartRx_Drain(s_referee_port, bytes, sizeof(bytes), &lost)) != 0u)
         {
             if (lost != 0u) count = 0u;
             for (i = 0u; i < got; ++i)
                 FeedByte(bytes[i], frame, &count, &output);
         }
-        (void)ulTaskNotifyTake(pdTRUE, UartRx_RecoveryPending(s_uart) ? pdMS_TO_TICKS(20u) : portMAX_DELAY);
+        (void)ulTaskNotifyTake(pdTRUE, UartRx_RecoveryPending(s_referee_port) ? pdMS_TO_TICKS(20u) : portMAX_DELAY);
     }
 }
 
 /* 只准备队列；首次合法消息之前不发布假数据。 */
 int Referee_InitOutput(void)
 {
-    if (s_output_queue != 0) return 0;
-    s_output_queue = xQueueCreateStatic(1u, sizeof(RefereeOutput_t), s_output_storage, &s_output_control);
-    return s_output_queue != 0;
+    if (s_referee_queue != 0) return 0;
+    s_referee_queue = xQueueCreateStatic(1u, sizeof(g_referee_latest),
+                                         (uint8_t *)&g_referee_latest, &s_referee_queue_control);
+    return s_referee_queue != 0;
 }
 
 /* 多消费者读取各自副本；每类时间保持其最后一次成功接收的值。 */
 int Referee_GetOutput(RefereeOutput_t *output)
 {
-    return output != 0 && s_output_queue != 0 && xQueuePeek(s_output_queue, output, 0u) == pdPASS;
+    return output != 0 && s_referee_queue != 0 && xQueuePeek(s_referee_queue, output, 0u) == pdPASS;
 }
 
 /* UART诊断和栈只在查询时取得，不在接收循环扫描或缓存第二份。 */
@@ -373,17 +379,17 @@ void Referee_GetDiagnostics(RefereeDiagnostics_t *diagnostics)
     UartRxDiag_t rx;
     if (!diagnostics) return;
     taskENTER_CRITICAL();
-    diagnostics->frames = s_diagnostics.frames;
-    diagnostics->decoded_frames = s_diagnostics.decoded_frames;
-    diagnostics->ignored_frames = s_diagnostics.ignored_frames;
-    diagnostics->crc_errors = s_diagnostics.crc_errors;
-    diagnostics->length_errors = s_diagnostics.length_errors;
+    diagnostics->frames = g_referee_diag.frames;
+    diagnostics->decoded_frames = g_referee_diag.decoded_frames;
+    diagnostics->ignored_frames = g_referee_diag.ignored_frames;
+    diagnostics->crc_errors = g_referee_diag.crc_errors;
+    diagnostics->length_errors = g_referee_diag.length_errors;
     taskEXIT_CRITICAL();
-    UartRx_GetDiagnostics(s_uart, &rx);
+    UartRx_GetDiagnostics(s_referee_port, &rx);
     diagnostics->hal_errors = rx.hal_errors;
     diagnostics->start_failures = rx.start_failures;
     diagnostics->lost_bytes = rx.overrun_bytes + rx.discarded_bytes;
-    diagnostics->stack_free_words = s_task ? (uint32_t)uxTaskGetStackHighWaterMark(s_task) : 0u;
+    diagnostics->stack_free_words = s_referee_task ? (uint32_t)uxTaskGetStackHighWaterMark(s_referee_task) : 0u;
 }
 
 /* 统一构造裁判交互帧；序号仅在Board接纳后递增，不把忙当作已发送。 */
@@ -404,7 +410,7 @@ int Referee_SendInteraction(uint16_t sender, uint16_t receiver, uint16_t content
     if (length) memcpy(frame + 13, content, length);
     crc = Crc16(frame, total - 2u);
     frame[total - 2u] = (uint8_t)crc; frame[total - 1u] = (uint8_t)(crc >> 8);
-    if (!UartFrameTx_Submit(s_uart, frame, total)) return 0;
+    if (!UartFrameTx_Submit(s_referee_port, frame, total)) return 0;
     ++sequence;
     return 1;
 }
@@ -412,5 +418,5 @@ int Referee_SendInteraction(uint16_t sender, uint16_t receiver, uint16_t content
 /* UART事务状态保持由Board所有，不为UI再建发送队列或任务。 */
 UartFrameTxState_e Referee_GetTxState(void)
 {
-    return UartFrameTx_GetState(s_uart);
+    return UartFrameTx_GetState(s_referee_port);
 }

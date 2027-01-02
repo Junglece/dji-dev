@@ -24,7 +24,7 @@ System统一创建七个自定义任务；任务循环留在各自所有者。Bo
 | service/gimbal_control.* | 两轴绑定/参数、按轴私有状态、惯性Yaw PID与机械Pitch流程、小电脑绝对目标与遥控的输入来源选择；公开读取/setter |
 | service/shooter_control.* | 三台电机绑定、转速目标和拨盘许可 |
 | service/robot_kinematics.* | 安装参考、实测关节角/机械仰角/IMU航向换算、RobotState_t及私有姿态队列 |
-| service/robot_link.* | 云台、底盘、小电脑的本端消息：0x100运动命令、0x300姿态、0x301自瞄目标、0x110..0x115裁判接收 |
+| service/robot_link.* | 云台、底盘、小电脑的本端消息：0x100运动命令、0x300姿态、0x301自瞄目标与视觉发射许可、0x110..0x115裁判接收 |
 | host/host_debug_exports.* | 变量目录、单次读值和RAM写入适配 |
 
 ```text
@@ -38,7 +38,7 @@ Control_Task每拍
   → RobotLink_Send／RobotLink_Receive：周期末收发，接收结果供下一拍使用
 ```
 
-航向目标只保存在GimbalYawControl；Pitch独立恢复所需跟踪状态保留。RobotLink_GetAutoAimTarget读取专供自瞄的长度1队列副本，唯一消费者是GimbalControl_Step：目标有效且板端接收年龄小于GIMBAL_AIM_TIMEOUT_US（100ms）时，两轴目标直接取0x301的绝对角，否则沿用遥控积分并从最后目标继续；接管不发火、不改模式。RobotLink_GetRefereeData复制另一份长度1裁判结果队列，各类按自身CAN接收时间判断年龄。
+航向目标保存在 GimbalYawControl 中。RobotLink_GetAutoAimTarget 从长度为 1 的队列复制最近的合法结果，云台控制、发射机构和调试接口分别读取，互不消耗数据。云台满足运行条件且目标有效、接收年龄小于 100 ms 时采用视觉绝对角。目标失效或过期后，遥控积分从最后的目标继续。裁判结果由 RobotLink_GetRefereeData 从独立队列复制，各类消息分别按原始 CAN 接收时间判断时效。
 
 ## 常改入口
 
@@ -50,7 +50,7 @@ Control_Task每拍
 | 跟随PD、平移映射与底盘指令 | [chassis_command.c](service/chassis_command.c) |
 | 实际Yaw关节角、Pitch安装参考与姿态换算 | [robot_kinematics.c](service/robot_kinematics.c) |
 | 板间报文或自瞄报文 | [robot_link.c](service/robot_link.c) |
-| 自瞄接管时效、轴向符号与行程限幅 | [gimbal_control.c](service/gimbal_control.c) 的GIMBAL_AIM_TIMEOUT_US与PitchControl_Step |
+| 自瞄接管时效、轴向符号与行程限幅 | [gimbal_control.h](service/gimbal_control.h) 的 GIMBAL_AIM_TIMEOUT_US 与 [gimbal_control.c](service/gimbal_control.c) 的 PitchControl_Step |
 | 上位机变量和可调参数入口 | [host_debug_exports.c](host/host_debug_exports.c) |
 | 设备启用与任务创建 | [system_startup.c](system/system_startup.c) |
 
@@ -60,7 +60,7 @@ Control_Task每拍
 
 ## 摩擦轮与拨盘
 
-DT7 左拨杆下档将摩擦轮和拨盘速度目标设为 0 RPM，反馈有效时保持速度环制动。中档只预转，上档请求拨盘。上电、遥控失联或退出维护后，先读到一次下档才接收中/上档。两轮反馈新鲜、方向正确且各达到目标的 90% 时才允许拨盘转动。供弹条件撤销当拍，拨盘目标归零并清除供弹积分。继承旧版 50 °C 温度边界；拨盘自身反馈无效时撤销拨盘输出。右拨杆仍管云台和底盘模式。
+DT7 左拨杆下档将摩擦轮和拨盘速度目标设为 0 RPM，反馈有效时保持速度环制动。中档只预转，上档请求拨盘。上电、遥控失联、退出维护或右拨杆 STOP 后，先读到一次下档才接收中/上档。右拨杆 STOP（下档）使云台、底盘停止，发射机构三台电机零输出并清除解锁；退出 STOP 后须重新读到左拨杆下档，再进入中/上档。两轮反馈新鲜、方向正确且各达到目标的 90% 时才允许拨盘转动。供弹条件撤销当拍，拨盘目标归零并清除供弹积分。继承旧版 50 °C 温度边界；拨盘自身反馈无效时撤销拨盘输出。右拨杆仍管云台和底盘模式。左拨杆是发射的第一道门；小电脑0x301的byte6 bit1是第二道门：本板收到合法帧且帧龄小于 100 ms 时1允许、0禁止拨盘，未收到或超时按小电脑离线处理。此时视觉限制解除，若上次收到的是禁止状态，其他条件仍满足时拨盘可能恢复转动。视觉禁止只停拨盘，摩擦轮仍按档位预转。
 
 三台电机默认 M3508/C620、CAN2。摩擦轮 ID1/2 的转子目标为 +6500/−6500 RPM，拨盘 ID3 为 +2500 RPM。CAN2 命令组为 0x200，反馈分别为 0x201/0x202/0x203。速度环在转子侧运行，目标只做 RPM 到 rad/s 换算。拨盘 ID 在 [shooter_control.c](service/shooter_control.c) 顶部集中配置。当前 C620 公共库接受 ID1～4。
 

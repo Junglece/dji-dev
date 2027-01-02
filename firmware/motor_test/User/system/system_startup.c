@@ -15,8 +15,8 @@
 
 #define SYSTEM_STACK_WORDS(stack) (sizeof(stack) / sizeof((stack)[0]))
 
-static StaticTask_t s_can_tcb, s_uart_tcb, s_host_tcb, s_control_tcb, s_system_tcb;
-static StackType_t s_can_stack[512], s_uart_stack[512], s_host_stack[768];
+static StaticTask_t s_can_tx_tcb, s_uart_tx_tcb, s_host_rx_tcb, s_control_tcb, s_system_tcb;
+static StackType_t s_can_tx_stack[512], s_uart_tx_stack[512], s_host_rx_stack[768];
 static StackType_t s_control_stack[1024], s_system_stack[512];
 static const BoardUartId_e s_host_uart = BOARD_UART_1;
 
@@ -24,7 +24,7 @@ static const BoardUartId_e s_host_uart = BOARD_UART_1;
 int SystemStartup_InitAndCreateTasks(void)
 {
     int can_ok;
-    TaskHandle_t host_task, uart_task;
+    TaskHandle_t host_rx_task, uart_tx_task;
     if (!SystemState_Init() || !HostParameters_Init()) return 0;
     (void)BoardSpi_Init();
     (void)HostDebugExports_Init();
@@ -32,16 +32,16 @@ int SystemStartup_InitAndCreateTasks(void)
     if (can_ok) (void)MotorTest_Init();
     if (!UartTx_Init(s_host_uart)) return 0;
     if (can_ok)
-        (void)xTaskCreateStatic(CanTx_Task, "CanTx", SYSTEM_STACK_WORDS(s_can_stack), 0,
-            tskIDLE_PRIORITY + 4u, s_can_stack, &s_can_tcb);
-    uart_task = xTaskCreateStatic(UartTx_Task, "UartTx", SYSTEM_STACK_WORDS(s_uart_stack), 0,
-        tskIDLE_PRIORITY + 4u, s_uart_stack, &s_uart_tcb);
-    host_task = xTaskCreateStatic(HostLink_RxTask, "HostRx", SYSTEM_STACK_WORDS(s_host_stack), (void *)&s_host_uart,
-        tskIDLE_PRIORITY + 5u, s_host_stack, &s_host_tcb);
+        (void)xTaskCreateStatic(CanTx_Task, "CanTx", SYSTEM_STACK_WORDS(s_can_tx_stack), 0,
+            tskIDLE_PRIORITY + 4u, s_can_tx_stack, &s_can_tx_tcb);
+    uart_tx_task = xTaskCreateStatic(UartTx_Task, "UartTx", SYSTEM_STACK_WORDS(s_uart_tx_stack), 0,
+        tskIDLE_PRIORITY + 4u, s_uart_tx_stack, &s_uart_tx_tcb);
+    host_rx_task = xTaskCreateStatic(HostLink_RxTask, "HostRx", SYSTEM_STACK_WORDS(s_host_rx_stack), (void *)&s_host_uart,
+        tskIDLE_PRIORITY + 5u, s_host_rx_stack, &s_host_rx_tcb);
     if (can_ok)
         (void)xTaskCreateStatic(Control_Task, "Control", SYSTEM_STACK_WORDS(s_control_stack), 0,
             tskIDLE_PRIORITY + 6u, s_control_stack, &s_control_tcb);
     (void)xTaskCreateStatic(System_Task, "AppSystem", SYSTEM_STACK_WORDS(s_system_stack), 0,
         tskIDLE_PRIORITY + 2u, s_system_stack, &s_system_tcb);
-    return host_task != 0 && uart_task != 0;
+    return host_rx_task != 0 && uart_tx_task != 0;
 }

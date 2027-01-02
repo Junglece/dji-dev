@@ -246,28 +246,28 @@ typedef struct
 } UartTxCompletion_t;
 
 /* 串口绑定与静态字节FIFO。 */
-static UART_HandleTypeDef *s_uart;
-static StaticQueue_t s_queue_control;
-static UartTxItem_t s_storage[UART_TX_QUEUE_DEPTH];
-static QueueHandle_t s_queue;
+static UART_HandleTypeDef *s_tx_uart;
+static StaticQueue_t s_tx_queue_control;
+static UartTxItem_t s_tx_storage[UART_TX_QUEUE_DEPTH];
+static QueueHandle_t s_tx_queue;
 /* 单一事务等待者读取完整结果；编号区分超时项的迟到结果。 */
 static StaticQueue_t s_completion_control;
 static UartTxCompletion_t s_completion_storage;
 static QueueHandle_t s_completion_queue;
 static uint32_t s_next_completion_id;
-static TaskHandle_t s_task;
-static volatile UartTxDiag_t s_diag;
+static TaskHandle_t s_tx_task;
+volatile UartTxDiag_t g_uart_tx_diag;
 
 /* 调度器前绑定UART并创建静态FIFO/完成结果队列；不创建任务。 */
 int UartTx_Init(BoardUartId_e id)
 {
-    if (s_queue || (unsigned)id >= BOARD_UART_COUNT) return 0;
-    s_uart = s_uart_handles[id];
-    s_queue = xQueueCreateStatic(UART_TX_QUEUE_DEPTH, sizeof(UartTxItem_t),
-                                 (uint8_t *)s_storage, &s_queue_control);
+    if (s_tx_queue || (unsigned)id >= BOARD_UART_COUNT) return 0;
+    s_tx_uart = s_uart_handles[id];
+    s_tx_queue = xQueueCreateStatic(UART_TX_QUEUE_DEPTH, sizeof(UartTxItem_t),
+                                 (uint8_t *)s_tx_storage, &s_tx_queue_control);
     s_completion_queue = xQueueCreateStatic(1u, sizeof(UartTxCompletion_t),
         (uint8_t *)&s_completion_storage, &s_completion_control);
-    return s_queue && s_completion_queue;
+    return s_tx_queue && s_completion_queue;
 }
 
 /* 将调用者缓冲复制进FIFO；函数返回后调用者可立即复用缓冲。 */
@@ -279,25 +279,25 @@ static int UartTx_Enqueue(const uint8_t *bytes, uint16_t length, uint32_t wait_m
     if (!bytes || length == 0u || length > UART_TX_MAX_BYTES)
     {
         taskENTER_CRITICAL();
-        s_diag.dropped_oversize += 1u;
+        g_uart_tx_diag.dropped_oversize += 1u;
         taskEXIT_CRITICAL();
         return 0;
     }
-    if (!s_queue) return 0;
+    if (!s_tx_queue) return 0;
     item.completion_id = completion_id;
     item.length = length;
     memcpy(item.bytes, bytes, length);
-    if (xQueueSend(s_queue, &item, pdMS_TO_TICKS(wait_ms)) != pdPASS)
+    if (xQueueSend(s_tx_queue, &item, pdMS_TO_TICKS(wait_ms)) != pdPASS)
     {
         taskENTER_CRITICAL();
-        s_diag.dropped_full += 1u;
+        g_uart_tx_diag.dropped_full += 1u;
         taskEXIT_CRITICAL();
         return 0;
     }
     taskENTER_CRITICAL();
-    s_diag.submitted += 1u;
-    queued = uxQueueMessagesWaiting(s_queue);
-    if (queued > s_diag.max_queued) s_diag.max_queued = queued;
+    g_uart_tx_diag.submitted += 1u;
+    queued = uxQueueMessagesWaiting(s_tx_queue);
+    if (queued > g_uart_tx_diag.max_queued) g_uart_tx_diag.max_queued = queued;
     taskEXIT_CRITICAL();
     return 1;
 }
@@ -326,7 +326,7 @@ int UartTx_SubmitAndWait(const uint8_t *bytes, uint16_t length,
         if (elapsed >= timeout ||
             xQueueReceive(s_completion_queue, &completion, timeout - elapsed) != pdPASS)
         {
-            s_diag.flush_timeouts += 1u;
+            g_uart_tx_diag.flush_timeouts += 1u;
             return 0;
         }
         if (completion.id == id) return completion.ok;
@@ -338,14 +338,14 @@ void UartTx_Task(void *argument)
 {
     UartTxItem_t item;
     (void)argument;
-    s_task = xTaskGetCurrentTaskHandle();
+    s_tx_task = xTaskGetCurrentTaskHandle();
     for (;;)
     {
         int ok;
-        if (xQueueReceive(s_queue, &item, portMAX_DELAY) != pdPASS) continue;
-        ok = HAL_UART_Transmit(s_uart, item.bytes, item.length, UART_TX_HAL_TIMEOUT_MS) == HAL_OK;
-        if (ok) s_diag.sent += 1u;
-        else s_diag.hal_errors += 1u;
+        if (xQueueReceive(s_tx_queue, &item, portMAX_DELAY) != pdPASS) continue;
+        ok = HAL_UART_Transmit(s_tx_uart, item.bytes, item.length, UART_TX_HAL_TIMEOUT_MS) == HAL_OK;
+        if (ok) g_uart_tx_diag.sent += 1u;
+        else g_uart_tx_diag.hal_errors += 1u;
         if (item.completion_id != 0u)
         {
             UartTxCompletion_t completion = {item.completion_id, ok};
@@ -359,9 +359,9 @@ void UartTx_GetDiagnostics(UartTxDiag_t *out)
 {
     if (!out) return;
     taskENTER_CRITICAL();
-    memcpy(out, (const void *)&s_diag, sizeof(*out));
+    memcpy(out, (const void *)&g_uart_tx_diag, sizeof(*out));
     taskEXIT_CRITICAL();
-    out->task_stack_free_words = s_task ? (uint32_t)uxTaskGetStackHighWaterMark(s_task) : 0u;
+    out->task_stack_free_words = s_tx_task ? (uint32_t)uxTaskGetStackHighWaterMark(s_tx_task) : 0u;
 }
 
 

@@ -24,14 +24,17 @@ typedef struct
 #define ROBOT_LINK_PC_POSE_PERIOD_US 5000u
 #define ROBOT_LINK_PC_YAW_MAX_AGE_US 10000u
 #define ROBOT_LINK_PC_PITCH_MAX_AGE_US 100000u
+/* 0x301 共用时效阈值（us）。年龄达到阈值即过期，各消费者独立处理超时。 */
+#define ROBOT_LINK_PC_TARGET_TIMEOUT_US 100000u
 
 typedef struct
 {
     float yaw_rad;           /* 绝对航向，与0x300 yaw同坐标系，[-pi,pi)。 */
     float pitch_rad;         /* 绝对机械仰角，与0x300 pitch同坐标系，抬头正。 */
     float distance_m;        /* 原点到目标中心的直线距离；0表示未提供。 */
-    uint32_t rx_timestamp_us;
-    uint8_t valid;
+    uint32_t rx_timestamp_us; /* 本板 CAN 收帧时刻，非图像采集时刻。 */
+    uint8_t valid;            /* 仅表示本帧有目标，不代表数据仍新鲜或云台已接管。 */
+    uint8_t fire_allowed;    /* 0x301 byte6 bit1：1=小电脑允许发射；与valid无关。 */
 } RobotLinkAutoAimTarget_t;
 
 /* 调度器前创建长度1目标队列，不创建任务或启动CAN。 */
@@ -40,11 +43,11 @@ int RobotLink_Init(void);
 void RobotLink_Send(uint32_t now_us, int output_enabled);
 /* 周期末读取Board原始帧、按约定解码并发布；供下一拍业务使用。 */
 void RobotLink_Receive(void);
-/* Peek专供自瞄的长度1队列副本，不取走数据；首次合法帧前失败，年龄由业务消费者判断。 */
+/* 复制最近一帧合法结果，不出队、不续期。返回 0 时不改写 out，返回 1 也可能已过期。 */
 int RobotLink_GetAutoAimTarget(RobotLinkAutoAimTarget_t *out);
 /* Peek底盘转发的裁判结果；各类按各自CAN接收时间判断年龄。 */
 int RobotLink_GetRefereeData(RobotLinkRefereeData_t *out);
-/* 复制通信提交计数，不发送命令。 */
+/* 复制 0x100 底盘命令的提交计数，不统计姿态、UI 和诊断帧。 */
 void RobotLink_GetDiag(RobotLinkDiag_t *out);
 
 #endif

@@ -14,7 +14,7 @@ typedef struct
     uint32_t max_value;
 } HostParametersParamSpec_t;
 
-static const HostParametersParamSpec_t s_specs[] =
+static const HostParametersParamSpec_t s_parameter_specs[] =
 {
     /* HOST_FRAME_TIMEOUT_MS  */ { PROTO_HOST_FRAME_TIMEOUT_DEFAULT_MS,
                                    PROTO_HOST_FRAME_TIMEOUT_MIN_MS,
@@ -26,10 +26,10 @@ static const HostParametersParamSpec_t s_specs[] =
 
 /* 由初始化项推导实际表长，避免漏项被数组自动补零掩盖。 */
 typedef char HostParameters_SpecCountCheck
-    [((sizeof(s_specs) / sizeof(s_specs[0])) == (uint32_t)PROTO_PARAM_COUNT) ? 1 : -1];
+    [((sizeof(s_parameter_specs) / sizeof(s_parameter_specs[0])) == (uint32_t)PROTO_PARAM_COUNT) ? 1 : -1];
 
-static HostParametersData_t s_parameters;
-static uint8_t s_initialized;
+HostParametersData_t g_host_parameters;
+static uint8_t s_parameters_initialized;
 
 /* 复制源码默认值，不改变活动参数或版本。 */
 void HostParameters_ReadDefaults(HostParametersData_t *out)
@@ -39,25 +39,25 @@ void HostParameters_ReadDefaults(HostParametersData_t *out)
     (void)memset(out, 0, sizeof(*out));
     for (index = 0u; index < (uint8_t)PROTO_PARAM_COUNT; ++index)
     {
-        out->values[index] = s_specs[index].default_value;
+        out->values[index] = s_parameter_specs[index].default_value;
     }
 }
 
 /* 初始化唯一活动配置存储。 */
 int HostParameters_Init(void)
 {
-    if (s_initialized) return 0;
-    HostParameters_ReadDefaults(&s_parameters);
-    s_initialized = 1u;
+    if (s_parameters_initialized) return 0;
+    HostParameters_ReadDefaults(&g_host_parameters);
+    s_parameters_initialized = 1u;
     return 1;
 }
 
 /* 任务上下文读取完整副本，临界区避免读到部分更新。 */
 int HostParameters_Get(HostParametersData_t *out)
 {
-    if (!s_initialized || !out) return 0;
+    if (!s_parameters_initialized || !out) return 0;
     taskENTER_CRITICAL();
-    *out = s_parameters;
+    *out = g_host_parameters;
     taskEXIT_CRITICAL();
     return 1;
 }
@@ -78,8 +78,8 @@ int HostParameters_Apply(const uint32_t *values, uint8_t count, uint8_t *rejecte
 
     for (index = 0u; index < count; ++index)
     {
-        if ((values[index] < s_specs[index].min_value) ||
-            (values[index] > s_specs[index].max_value))
+        if ((values[index] < s_parameter_specs[index].min_value) ||
+            (values[index] > s_parameter_specs[index].max_value))
         {
             if (rejected != 0)
             {
@@ -87,15 +87,15 @@ int HostParameters_Apply(const uint32_t *values, uint8_t count, uint8_t *rejecte
             }
             return 0;   /* 整份拒绝：不留下"只改了前几项"的中间态 */
         }
-        if (values[index] != s_specs[index].default_value)
+        if (values[index] != s_parameter_specs[index].default_value)
             dirty = 1u;
     }
 
-    if (!s_initialized) return 0;
+    if (!s_parameters_initialized) return 0;
     taskENTER_CRITICAL();
-    (void)memcpy(s_parameters.values, values, sizeof(s_parameters.values));
-    s_parameters.revision += 1u; /* 数值回退也算一次修改。 */
-    s_parameters.dirty = dirty;
+    (void)memcpy(g_host_parameters.values, values, sizeof(g_host_parameters.values));
+    g_host_parameters.revision += 1u; /* 数值回退也算一次修改。 */
+    g_host_parameters.dirty = dirty;
     taskEXIT_CRITICAL();
     return 1;
 }
@@ -104,11 +104,11 @@ int HostParameters_Apply(const uint32_t *values, uint8_t count, uint8_t *rejecte
 void HostParameters_Reset(void)
 {
     HostParametersData_t defaults;
-    if (!s_initialized) return;
+    if (!s_parameters_initialized) return;
     HostParameters_ReadDefaults(&defaults);
     taskENTER_CRITICAL();
-    defaults.revision = s_parameters.revision + 1u;
-    s_parameters = defaults;
+    defaults.revision = g_host_parameters.revision + 1u;
+    g_host_parameters = defaults;
     taskEXIT_CRITICAL();
 }
 

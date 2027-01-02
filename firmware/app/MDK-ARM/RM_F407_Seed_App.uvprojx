@@ -741,8 +741,6 @@
             </File>
           </Files>
         </Group>
-
-
         <Group>
           <GroupName>User/device/led</GroupName>
           <Files>
@@ -773,7 +771,7 @@
             </File>
           </Files>
         </Group>
-<Group>
+        <Group>
           <GroupName>User/device/bmi088</GroupName>
           <Files>
             <File>
@@ -798,7 +796,7 @@
             </File>
           </Files>
         </Group>
-<Group>
+        <Group>
           <GroupName>User/device/dbus</GroupName>
           <Files>
             <File>
@@ -816,7 +814,6 @@
               <FileType>1</FileType>
               <FilePath>..\User\device\referee\referee_link.c</FilePath>
             </File>
-
             <File>
               <FileName>referee_graphics.c</FileName>
               <FileType>1</FileType>
@@ -870,9 +867,6 @@
           </Files>
         </Group>
         <Group>
-          <GroupName>::CMSIS</GroupName>
-        </Group>
-        <Group>
           <GroupName>User/device/video_input</GroupName>
           <Files>
             <File>
@@ -891,6 +885,9 @@
               <FilePath>..\User\device\dm_motor\transport_dm_motor.c</FilePath>
             </File>
           </Files>
+        </Group>
+        <Group>
+          <GroupName>::CMSIS</GroupName>
         </Group>
       </Groups>
     </Target>

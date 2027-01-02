@@ -14,9 +14,9 @@ const RobotKinematicsConfig_t ROBOT_KINEMATICS_CONFIG = {
     YAW_FORWARD_RAD, 1.0f, YAW_IMU_DIRECTION
 };
 /* ===== 私有发布队列 ===== */
-static StaticQueue_t s_queue_control;
-static uint8_t s_storage[sizeof(RobotState_t)];
-static QueueHandle_t s_queue;
+static StaticQueue_t s_robot_state_queue_control;
+RobotState_t g_robot_state_latest;
+static QueueHandle_t s_robot_state_queue;
 
 /* 统一到[-pi,pi)。 */
 static float WrapSigned(float angle)
@@ -54,9 +54,10 @@ void RobotKinematics_Calculate(const RobotKinematicsInput_t *input,
 /* 建立私有姿态队列；不暴露句柄，不创建任务。 */
 int RobotKinematics_Init(void)
 {
-    if (s_queue) return 0;
-    s_queue = xQueueCreateStatic(1u, sizeof(RobotState_t), s_storage, &s_queue_control);
-    if (!s_queue) return 0;
+    if (s_robot_state_queue) return 0;
+    s_robot_state_queue = xQueueCreateStatic(1u, sizeof(g_robot_state_latest),
+                                             (uint8_t *)&g_robot_state_latest, &s_robot_state_queue_control);
+    if (!s_robot_state_queue) return 0;
     return 1;
 }
 
@@ -67,7 +68,7 @@ void RobotKinematics_Step(void)
     RobotState_t output;
     DjiMotorStateData_t motor;
     ImuOutput_t imu;
-    if (!s_queue) return;
+    if (!s_robot_state_queue) return;
     if (GimbalControl_GetYawState(&motor))
     {
         input.yaw_encoder_rad = motor.motor_single_turn_rad;
@@ -84,11 +85,11 @@ void RobotKinematics_Step(void)
             input.valid_flags |= ROBOT_STATE_HEADING_VALID;
     }
     RobotKinematics_Calculate(&input, &ROBOT_KINEMATICS_CONFIG, &output);
-    (void)xQueueOverwrite(s_queue, &output);
+    (void)xQueueOverwrite(s_robot_state_queue, &output);
 }
 
 /* 多个消费者读取各自副本，不取走结果。 */
 int RobotKinematics_GetOutput(RobotState_t *out)
 {
-    return s_queue && out && xQueuePeek(s_queue, out, 0u) == pdPASS;
+    return s_robot_state_queue && out && xQueuePeek(s_robot_state_queue, out, 0u) == pdPASS;
 }

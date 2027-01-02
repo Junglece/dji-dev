@@ -9,11 +9,11 @@
 #include <string.h>
 
 static uint32_t s_sent_mask, s_sent_timestamp[ROBOT_REFEREE_COUNT];
-static RobotLinkCommand_t s_command;
-static RobotLinkRxDiag_t s_command_diag;
+RobotLinkCommand_t g_chassis_command_latest;
+RobotLinkRxDiag_t g_robot_link_diag;
 static uint32_t s_command_sequence;
 static uint8_t s_command_seen;
-static RobotLinkUiState_t s_ui_state;
+RobotLinkUiState_t g_robot_ui_latest;
 static uint8_t s_have_ui;
 
 /* 解码小端有符号16位命令，不依赖结构体打包和对齐。 */
@@ -26,20 +26,20 @@ static int16_t ReadCommandI16(const uint8_t *data)
 static void ReceiveCommand(void)
 {
     CanFrame_t frame;
-    RobotLinkCommand_t *command = &s_command;
+    RobotLinkCommand_t *command = &g_chassis_command_latest;
     if (!Can_ReadLatest(ROBOT_LINK_BUS, ROBOT_LINK_STD_ID, &frame) ||
         (s_command_seen && frame.sequence == s_command_sequence)) return;
     s_command_seen = 1u;
     s_command_sequence = frame.sequence;
-    ++s_command_diag.frames;
+    ++g_robot_link_diag.frames;
     if (frame.dlc != ROBOT_LINK_DLC)
     {
-        ++s_command_diag.rejected_dlc;
+        ++g_robot_link_diag.rejected_dlc;
         return;
     }
     if ((frame.data[0] & ROBOT_LINK_FLAG_RESERVED_MASK) || frame.data[1])
     {
-        ++s_command_diag.rejected_reserved;
+        ++g_robot_link_diag.rejected_reserved;
         return;
     }
     command->vx_mm_s = (float)ReadCommandI16(&frame.data[2]);
@@ -66,7 +66,7 @@ static void ReceiveUiState(void)
     state.pitch_rad = (frame.data[4] & ROBOT_UI_PITCH_VALID) ? (float)pitch * 0.001f : 0.0f;
     state.rx_timestamp_us = frame.rx_timestamp_us;
     state.flags = frame.data[4]; state.mode = frame.data[5];
-    taskENTER_CRITICAL(); s_ui_state = state; s_have_ui = 1u; taskEXIT_CRITICAL();
+    taskENTER_CRITICAL(); g_robot_ui_latest = state; s_have_ui = 1u; taskEXIT_CRITICAL();
 }
 
 /* 本拍先接运动命令和显示状态，再由各业务读取独立副本。 */
@@ -80,14 +80,14 @@ void RobotLink_Receive(void)
 int RobotLink_GetUiState(RobotLinkUiState_t *out)
 {
     if (!out || !s_have_ui) return 0;
-    taskENTER_CRITICAL(); *out = s_ui_state; taskEXIT_CRITICAL();
+    taskENTER_CRITICAL(); *out = g_robot_ui_latest; taskEXIT_CRITICAL();
     return 1;
 }
 
 /* 保留已读序号，只有新的合法帧能恢复运动指令。 */
 void RobotLink_ExpireCommand(void)
 {
-    s_command.valid = 0u;
+    g_chassis_command_latest.valid = 0u;
 }
 
 /* 复制活动命令，读取不续期、不消费。 */
@@ -95,7 +95,7 @@ int RobotLink_GetCommand(RobotLinkCommand_t *out)
 {
     if (!out) return 0;
     taskENTER_CRITICAL();
-    *out = s_command;
+    *out = g_chassis_command_latest;
     taskEXIT_CRITICAL();
     return out->valid != 0u;
 }
@@ -105,7 +105,7 @@ void RobotLink_GetRxDiag(RobotLinkRxDiag_t *out)
 {
     if (!out) return;
     taskENTER_CRITICAL();
-    *out = s_command_diag;
+    *out = g_robot_link_diag;
     taskEXIT_CRITICAL();
 }
 

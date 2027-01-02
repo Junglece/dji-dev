@@ -15,17 +15,17 @@
 #define ROBOT_LINK_PI     3.14159265359f
 #define ROBOT_LINK_RAD_PER_CDEG 0.000174532925199f
 
-static RobotLinkDiag_t s_diag;
+RobotLinkDiag_t g_robot_link_diag;
 static StaticQueue_t s_auto_aim_queue_control;
-static uint8_t s_auto_aim_storage[sizeof(RobotLinkAutoAimTarget_t)];
+RobotLinkAutoAimTarget_t g_auto_aim_latest;
 static QueueHandle_t s_auto_aim_queue;
-static StaticQueue_t s_referee_queue_control;
-static uint8_t s_referee_storage[sizeof(RobotLinkRefereeData_t)];
-static QueueHandle_t s_referee_queue;
-static uint32_t s_rx_sequence, s_last_tx_us;
-static uint8_t s_have_rx, s_have_tx;
-static uint32_t s_last_ui_us;
-static uint8_t s_have_ui_tx;
+static StaticQueue_t s_link_referee_queue_control;
+RobotLinkRefereeData_t g_link_referee_latest;
+static QueueHandle_t s_link_referee_queue;
+static uint32_t s_link_rx_sequence, s_link_last_tx_us;
+static uint8_t s_link_have_rx, s_link_have_tx;
+static uint32_t s_link_last_ui_us;
+static uint8_t s_link_have_ui_tx;
 
 /* 把一个有符号16位整数显式写为小端字节。 */
 static void PutI16(uint8_t *dst, int16_t value)
@@ -78,15 +78,16 @@ static void EncodePose(const RobotState_t *state, uint8_t data[8])
     }
 }
 
-/* 无目标帧发布无效结果；有效目标要求两轴绝对角在约定范围，距离0表示未提供。 */
+/* 无目标帧仍是合法消息，仅角度和距离清零。整帧校验失败时不改写 out。 */
 static int DecodeAutoAimTarget(const uint8_t *data, uint8_t dlc,
     uint32_t rx_timestamp_us, RobotLinkAutoAimTarget_t *out)
 {
     RobotLinkAutoAimTarget_t result = {0};
     int32_t yaw, pitch;
     uint16_t distance;
-    if (!data || !out || dlc != 8u || (data[6] & 0xFEu) || data[7]) return 0;
+    if (!data || !out || dlc != 8u || (data[6] & 0xFCu) || data[7]) return 0;
     result.rx_timestamp_us = rx_timestamp_us;
+    result.fire_allowed = (uint8_t)((data[6] & 2u) != 0u);
     if (data[6] & 1u)
     {
         yaw = GetI16(data);
@@ -107,29 +108,29 @@ static int DecodeAutoAimTarget(const uint8_t *data, uint8_t dlc,
 int RobotLink_Init(void)
 {
     if (s_auto_aim_queue) return 0;
-    s_auto_aim_queue = xQueueCreateStatic(1u, sizeof(RobotLinkAutoAimTarget_t),
-                                        s_auto_aim_storage, &s_auto_aim_queue_control);
+    s_auto_aim_queue = xQueueCreateStatic(1u, sizeof(g_auto_aim_latest),
+                                          (uint8_t *)&g_auto_aim_latest, &s_auto_aim_queue_control);
     if (!s_auto_aim_queue) return 0;
-    s_referee_queue = xQueueCreateStatic(1u, sizeof(RobotLinkRefereeData_t),
-                                        s_referee_storage, &s_referee_queue_control);
-    return s_referee_queue != 0;
+    s_link_referee_queue = xQueueCreateStatic(1u, sizeof(g_link_referee_latest),
+                                              (uint8_t *)&g_link_referee_latest, &s_link_referee_queue_control);
+    return s_link_referee_queue != 0;
 }
 
-/* 每个原始版本最多解析一次；只覆盖目标队列，是否接管由GimbalControl判断。 */
+/* 每个接收序号只解析一次。坏帧整帧丢弃，队列仍保留上一帧的全部字段和接收时间。 */
 static void ReceiveAutoAim(void)
 {
     CanFrame_t frame;
     RobotLinkAutoAimTarget_t target;
     if (!s_auto_aim_queue || !Can_ReadLatest(ROBOT_LINK_PC_CAN_BUS, ROBOT_LINK_PC_TARGET_STD_ID, &frame) ||
         frame.bus != ROBOT_LINK_PC_CAN_BUS || frame.std_id != ROBOT_LINK_PC_TARGET_STD_ID ||
-        (s_have_rx && frame.sequence == s_rx_sequence)) return;
-    s_have_rx = 1u;
-    s_rx_sequence = frame.sequence;
+        (s_link_have_rx && frame.sequence == s_link_rx_sequence)) return;
+    s_link_have_rx = 1u;
+    s_link_rx_sequence = frame.sequence;
     if (DecodeAutoAimTarget(frame.data, frame.dlc, frame.rx_timestamp_us, &target))
         (void)xQueueOverwrite(s_auto_aim_queue, &target);
 }
 
-/* Decode one diagnostic angle sample and echo the signed values to the sender. */
+/* 角度回显只校验并返回诊断样本，不改写目标队列。 */
 static void ReceiveAngleSample(void)
 {
     static uint32_t last_sequence;
@@ -147,7 +148,7 @@ static void ReceiveAngleSample(void)
     pitch = GetI16(frame.data + 6);
     if (yaw < -18000 || yaw >= 18000 || pitch < -9000 || pitch > 9000) return;
 
-    memcpy(reply, frame.data, 4u); /* Keep the protocol tag and request token. */
+    memcpy(reply, frame.data, 4u); /* 保留协议标识和请求序号。 */
     PutI16(reply + 4, (int16_t)yaw);
     PutI16(reply + 6, (int16_t)pitch);
     (void)Can_SubmitTx(ROBOT_LINK_PC_CAN_BUS, ROBOT_LINK_ANGLE_ECHO_STD_ID, reply, sizeof(reply));
@@ -225,7 +226,7 @@ static int DecodeReferee(const CanFrame_t *frame, unsigned message, RobotLinkRef
     return 1;
 }
 
-/* 控制拍末尾接收；多消费者下一拍Peek，不触发任何电机或开火操作。 */
+/* 控制拍末尾发布结果。云台和发射机构下一拍各读一份副本，读取互不消耗。 */
 void RobotLink_Receive(void)
 {
     RobotLinkRefereeData_t result = {0};
@@ -233,8 +234,8 @@ void RobotLink_Receive(void)
     int updated = 0;
     ReceiveAutoAim();
     if (s_auto_aim_queue) ReceiveAngleSample();
-    if (!s_referee_queue) return;
-    (void)xQueuePeek(s_referee_queue, &result, 0u);
+    if (!s_link_referee_queue) return;
+    (void)xQueuePeek(s_link_referee_queue, &result, 0u);
     for (i = 0u; i < ROBOT_REFEREE_COUNT; ++i)
     {
         CanFrame_t frame;
@@ -242,13 +243,13 @@ void RobotLink_Receive(void)
             frame.bus == ROBOT_LINK_REFEREE_BUS && frame.std_id == ROBOT_LINK_REFEREE_BASE_ID + i)
             updated |= DecodeReferee(&frame, i, &result);
     }
-    if (updated) (void)xQueueOverwrite(s_referee_queue, &result);
+    if (updated) (void)xQueueOverwrite(s_link_referee_queue, &result);
 }
 
 /* 裁判各类信息随独立CAN帧更新；读取不续期、不返回可写内部地址。 */
 int RobotLink_GetRefereeData(RobotLinkRefereeData_t *out)
 {
-    return s_referee_queue && out && xQueuePeek(s_referee_queue, out, 0u) == pdPASS;
+    return s_link_referee_queue && out && xQueuePeek(s_link_referee_queue, out, 0u) == pdPASS;
 }
 
 /* 来源过期只清对应线上有效位，不停机、不恢复业务或篡改原始状态。 */
@@ -267,7 +268,7 @@ static void SendPose(void)
     (void)Can_SubmitTx(ROBOT_LINK_PC_CAN_BUS, ROBOT_LINK_PC_POSE_STD_ID, data, 8u);
 }
 
-/* 多消费者读取副本；目标是否过期由使用目标的消费者决定。 */
+/* Watch 中的 g_auto_aim_latest 是队列唯一载荷，超时不会自动清空其中的字段。 */
 int RobotLink_GetAutoAimTarget(RobotLinkAutoAimTarget_t *out)
 {
     return s_auto_aim_queue && out && xQueuePeek(s_auto_aim_queue, out, 0u) == pdPASS;
@@ -304,8 +305,8 @@ static void SendUiState(uint32_t now_us)
     }
     if (Can_SubmitTx(ROBOT_LINK_BUS, ROBOT_LINK_UI_STATUS_STD_ID, data, 8u))
     {
-        s_have_ui_tx = 1u;
-        s_last_ui_us = now_us;
+        s_link_have_ui_tx = 1u;
+        s_link_last_ui_us = now_us;
     }
 }
 
@@ -314,13 +315,13 @@ void RobotLink_Send(uint32_t now_us, int output_enabled)
 {
     ChassisCommand_t command;
     uint8_t frame[8] = {0};
-    if (s_auto_aim_queue && (!s_have_tx || (uint32_t)(now_us - s_last_tx_us) >= ROBOT_LINK_PC_POSE_PERIOD_US))
+    if (s_auto_aim_queue && (!s_link_have_tx || (uint32_t)(now_us - s_link_last_tx_us) >= ROBOT_LINK_PC_POSE_PERIOD_US))
     {
-        s_have_tx = 1u;
-        s_last_tx_us = now_us;
+        s_link_have_tx = 1u;
+        s_link_last_tx_us = now_us;
         SendPose();
     }
-    if (!s_have_ui_tx || (uint32_t)(now_us - s_last_ui_us) >= ROBOT_UI_PERIOD_US)
+    if (!s_link_have_ui_tx || (uint32_t)(now_us - s_link_last_ui_us) >= ROBOT_UI_PERIOD_US)
         SendUiState(now_us);
     ChassisCommand_GetOutput(&command);
     if (command.enabled && output_enabled)
@@ -331,12 +332,12 @@ void RobotLink_Send(uint32_t now_us, int output_enabled)
         PutI16(&frame[6], command.wz_mrad_s);
     }
     taskENTER_CRITICAL();
-    ++s_diag.submissions;
+    ++g_robot_link_diag.submissions;
     taskEXIT_CRITICAL();
     if (!Can_SubmitTx(ROBOT_LINK_BUS, ROBOT_LINK_STD_ID, frame, 8u))
     {
         taskENTER_CRITICAL();
-        ++s_diag.rejected;
+        ++g_robot_link_diag.rejected;
         taskEXIT_CRITICAL();
     }
 }
@@ -346,6 +347,6 @@ void RobotLink_GetDiag(RobotLinkDiag_t *out)
 {
     if (!out) return;
     taskENTER_CRITICAL();
-    *out = s_diag;
+    *out = g_robot_link_diag;
     taskEXIT_CRITICAL();
 }

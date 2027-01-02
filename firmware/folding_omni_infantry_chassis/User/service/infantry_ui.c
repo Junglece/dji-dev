@@ -115,7 +115,7 @@ static struct
     uint16_t sender;
     uint8_t drawn[4 + F_COUNT + C_COUNT];
     uint8_t clear, sent, in_flight, initial, next_figure, next_text, last_was_text;
-} s_scene;
+} s_ui_scene;
 
 /* 构造普通图元；字段编码/CRC由现有RefereeGraphics负责。 */
 static void Graphic(RefereeGraphic_t *g, const char name[3], RefereeGraphicOperation_e op,
@@ -446,12 +446,12 @@ static void TimerValue(UiText_t *c, RefereeGraphicOperation_e op)
 /* 只标记元素发生变化，不复制图元缓存或增加版本。 */
 static void dirty_figure(unsigned i)
 {
-    s_scene.dirty_figures |= 1u << (i + 4u);
+    s_ui_scene.dirty_figures |= 1u << (i + 4u);
 }
 /* 字符变化采用同一脏位规则。 */
 static void dirty_char(unsigned i)
 {
-    s_scene.dirty_text |= 1u << i;
+    s_ui_scene.dirty_text |= 1u << i;
 }
 
 /* 一次只取真实来源；缺失的超电/摩擦轮不生成假状态。 */
@@ -536,7 +536,7 @@ static void CaptureState(const RefereeOutput_t *r, uint32_t now_us)
         dirty_figure(F_PITCH_INDICATOR);
 
     if (next.armor_deg != ui_state.armor_deg)
-        s_scene.dirty_figures |= 15u;
+        s_ui_scene.dirty_figures |= 15u;
     ui_state = next;
     UiGeometry_Armor(next.armor_deg, armor_snapshot);
     UiGeometry_Pitch(next.pitch_deg, &pitch_geometry);
@@ -571,26 +571,26 @@ static int Visible(unsigned index)
 static int Needs(unsigned index)
 {
     if (!Visible(index))
-        return s_scene.drawn[index];
-    if (!s_scene.drawn[index])
+        return s_ui_scene.drawn[index];
+    if (!s_ui_scene.drawn[index])
         return 1;
-    return index < 4u + F_COUNT ? (s_scene.dirty_figures & (1u << index)) != 0u
-                                : (s_scene.dirty_text & (1u << (index - 4u - F_COUNT))) != 0u;
+    return index < 4u + F_COUNT ? (s_ui_scene.dirty_figures & (1u << index)) != 0u
+                                : (s_ui_scene.dirty_text & (1u << (index - 4u - F_COUNT))) != 0u;
 }
 /* 发送成功后才改变本地画面记录；DMA异常会重新首绘。 */
 static void Commit(unsigned index)
 {
-    s_scene.drawn[index] = (uint8_t)Visible(index);
+    s_ui_scene.drawn[index] = (uint8_t)Visible(index);
     if (index < 4u + F_COUNT)
-        s_scene.dirty_figures &= ~(1u << index);
+        s_ui_scene.dirty_figures &= ~(1u << index);
     else
-        s_scene.dirty_text &= ~(1u << (index - 4u - F_COUNT));
+        s_ui_scene.dirty_text &= ~(1u << (index - 4u - F_COUNT));
 }
 /* 以固定编号构造图元，避免运行期登记和builder函数指针。 */
 static void BuildFigure(unsigned index, RefereeGraphic_t *g)
 {
     RefereeGraphicOperation_e op = !Visible(index)        ? REFEREE_GRAPHICS_DELETE
-                                   : s_scene.drawn[index] ? REFEREE_GRAPHICS_MODIFY
+                                   : s_ui_scene.drawn[index] ? REFEREE_GRAPHICS_MODIFY
                                                           : REFEREE_GRAPHICS_ADD;
     if (index < 4u)
     {
@@ -692,7 +692,7 @@ static int SendText(unsigned index)
     UiText_t t;
     unsigned global = 4u + F_COUNT + index;
     RefereeGraphicOperation_e op = !Visible(global)        ? REFEREE_GRAPHICS_DELETE
-                                   : s_scene.drawn[global] ? REFEREE_GRAPHICS_MODIFY
+                                   : s_ui_scene.drawn[global] ? REFEREE_GRAPHICS_MODIFY
                                                            : REFEREE_GRAPHICS_ADD;
     switch (index)
     {
@@ -748,12 +748,12 @@ static int SendText(unsigned index)
     default:
         return 0;
     }
-    if (!RefereeGraphics_SendText(s_scene.sender, s_scene.sender + 0x100u, &t.figure, t.data,
+    if (!RefereeGraphics_SendText(s_ui_scene.sender, s_ui_scene.sender + 0x100u, &t.figure, t.data,
                                   (uint8_t)t.figure.detail_b))
         return 0;
     Commit(global);
-    s_scene.next_text = (uint8_t)((index + 1u) % C_COUNT);
-    s_scene.last_was_text = 1u;
+    s_ui_scene.next_text = (uint8_t)((index + 1u) % C_COUNT);
+    s_ui_scene.last_was_text = 1u;
     return 1;
 }
 /* Find the next pending text in the scene's existing round-robin order. */
@@ -762,7 +762,7 @@ static unsigned NextPendingText(void)
     unsigned i;
     for (i = 0u; i < C_COUNT; ++i)
     {
-        unsigned index = (s_scene.next_text + i) % C_COUNT;
+        unsigned index = (s_ui_scene.next_text + i) % C_COUNT;
         if (Needs(4u + F_COUNT + index)) return index;
     }
     return C_COUNT;
@@ -771,18 +771,18 @@ static unsigned NextPendingText(void)
 /* 新客户端/串口异常清理后重画；不改变发送间隔或裁判序号。 */
 static void ResetScene(void)
 {
-    memset(s_scene.drawn, 0, sizeof(s_scene.drawn));
-    s_scene.dirty_figures = 0x7fffffffu;
-    s_scene.dirty_text = (1u << C_COUNT) - 1u;
-    s_scene.clear = 1u;
-    s_scene.initial = 1u;
-    s_scene.next_figure = 4u;
-    s_scene.next_text = 0u;
+    memset(s_ui_scene.drawn, 0, sizeof(s_ui_scene.drawn));
+    s_ui_scene.dirty_figures = 0x7fffffffu;
+    s_ui_scene.dirty_text = (1u << C_COUNT) - 1u;
+    s_ui_scene.clear = 1u;
+    s_ui_scene.initial = 1u;
+    s_ui_scene.next_figure = 4u;
+    s_ui_scene.next_text = 0u;
 }
 /* 启动只初始化本业务私有状态，不创建任务、队列或启动串口。 */
 void InfantryUi_Init(void)
 {
-    memset(&s_scene, 0, sizeof(s_scene));
+    memset(&s_ui_scene, 0, sizeof(s_ui_scene));
     memset(&ui_state, 0, sizeof(ui_state));
     ResetScene();
 }
@@ -793,13 +793,13 @@ static int SendFigures(const unsigned *indices, unsigned count)
     unsigned i, last = indices[count - 1u];
     for (i = 0u; i < count; ++i)
         BuildFigure(indices[i], &graphics[i]);
-    if (!RefereeGraphics_Send(s_scene.sender, s_scene.sender + 0x100u, graphics, (uint8_t)count))
+    if (!RefereeGraphics_Send(s_ui_scene.sender, s_ui_scene.sender + 0x100u, graphics, (uint8_t)count))
         return 0;
     for (i = 0u; i < count; ++i)
         Commit(indices[i]);
     if (last >= 4u)
-        s_scene.next_figure = (uint8_t)(4u + (last - 3u) % F_COUNT);
-    s_scene.last_was_text = 0u;
+        s_ui_scene.next_figure = (uint8_t)(4u + (last - 3u) % F_COUNT);
+    s_ui_scene.last_was_text = 0u;
     return 1;
 }
 
@@ -807,33 +807,33 @@ static int SendFigures(const unsigned *indices, unsigned count)
 static int SendScene(void)
 {
     unsigned indices[7], count = 0u, i, text_index;
-    if (s_scene.clear)
+    if (s_ui_scene.clear)
     {
-        if (!RefereeGraphics_Delete(s_scene.sender, s_scene.sender + 0x100u, 2u, 0u)) return 0;
-        s_scene.clear = 0u;
+        if (!RefereeGraphics_Delete(s_ui_scene.sender, s_ui_scene.sender + 0x100u, 2u, 0u)) return 0;
+        s_ui_scene.clear = 0u;
         return 1;
     }
-    if (s_scene.initial)
+    if (s_ui_scene.initial)
     {
         for (i = 4u; i < 4u + F_COUNT && count < 7u; ++i)
-            if (Visible(i) && !s_scene.drawn[i])
+            if (Visible(i) && !s_ui_scene.drawn[i])
                 indices[count++] = i;
         if (count) return SendFigures(indices, count);
         for (i = 0u; i < C_COUNT; ++i)
-            if (Visible(4u + F_COUNT + i) && !s_scene.drawn[4u + F_COUNT + i])
+            if (Visible(4u + F_COUNT + i) && !s_ui_scene.drawn[4u + F_COUNT + i])
                 return SendText(i);
-        s_scene.initial = 0u;
+        s_ui_scene.initial = 0u;
     }
 
     text_index = NextPendingText();
-    if (!s_scene.last_was_text && text_index < C_COUNT)
+    if (!s_ui_scene.last_was_text && text_index < C_COUNT)
         return SendText(text_index);
     for (i = 0u; i < 4u; ++i)
-        if (Visible(i) || s_scene.drawn[i])
+        if (Visible(i) || s_ui_scene.drawn[i])
             indices[count++] = i;
     for (i = 0u; i < F_COUNT && count < 7u; ++i)
     {
-        unsigned index = 4u + (s_scene.next_figure - 4u + i) % F_COUNT;
+        unsigned index = 4u + (s_ui_scene.next_figure - 4u + i) % F_COUNT;
         if (Needs(index)) indices[count++] = index;
     }
     if (count) return SendFigures(indices, count);
@@ -849,13 +849,13 @@ void InfantryUi_Step(uint32_t now_us)
     uint32_t read_us;
     if (tx == UART_FRAME_TX_BUSY)
         return;
-    if (s_scene.in_flight)
+    if (s_ui_scene.in_flight)
     {
-        s_scene.in_flight = 0u;
+        s_ui_scene.in_flight = 0u;
         if (tx == UART_FRAME_TX_ERROR)
             ResetScene();
     }
-    if (s_scene.sent && (uint32_t)(now_us - s_scene.last_submit_us) < UI_SEND_INTERVAL_MS * 1000u)
+    if (s_ui_scene.sent && (uint32_t)(now_us - s_ui_scene.last_submit_us) < UI_SEND_INTERVAL_MS * 1000u)
         return;
     if (!Referee_GetOutput(&referee))
         return;
@@ -867,14 +867,14 @@ void InfantryUi_Step(uint32_t now_us)
     sender = referee.robot_status.robot_id;
     if (!((sender >= 3u && sender <= 5u) || (sender >= 103u && sender <= 105u)))
         return;
-    if (s_scene.sender != sender)
+    if (s_ui_scene.sender != sender)
     {
-        s_scene.sender = (uint16_t)sender;
+        s_ui_scene.sender = (uint16_t)sender;
         ResetScene();
     }
     CaptureState(&referee, read_us);
     if (!SendScene()) return;
-    s_scene.sent = 1u;
-    s_scene.in_flight = 1u;
-    s_scene.last_submit_us = now_us;
+    s_ui_scene.sent = 1u;
+    s_ui_scene.in_flight = 1u;
+    s_ui_scene.last_submit_us = now_us;
 }

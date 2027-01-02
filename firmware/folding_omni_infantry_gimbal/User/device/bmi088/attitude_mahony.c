@@ -56,33 +56,26 @@ static void Mahony_ExpToQuat(const float r[3], float out[4])
     out[3] = r[2] * scale;
 }
 
-/* 仅首次用重力方向初始化倾斜；运行中不重建四元数，避免改写yaw。 */
+/* 重力只确定倾角。首次按 ZYX 顺序取 Yaw = 0，构造 q_pitch ⊗ q_roll。 */
 static int Mahony_AlignFromGravity(MahonyState_t *state, const float accel[3])
 {
-    float norm = sqrtf(accel[0] * accel[0] + accel[1] * accel[1] + accel[2] * accel[2]);
-    float x, y, s, dot, half;
-    if (norm < 1.0e-3f)
+    float *q = state->quaternion_wxyz;
+    float yz = sqrtf(accel[1] * accel[1] + accel[2] * accel[2]);
+    float half_roll, half_pitch, cr, sr, cp, sp;
+    if (!(accel[0] * accel[0] + yz * yz >= 1.0e-6f))
         return 0;
-    x = -accel[1] / norm;
-    y = accel[0] / norm;
-    s = sqrtf(x * x + y * y);
-    dot = -accel[2] / norm;
-    if (s < 1.0e-6f)
-    {
-        state->quaternion_wxyz[0] = (dot > 0.0f) ? 1.0f : 0.0f;
-        state->quaternion_wxyz[1] = (dot > 0.0f) ? 0.0f : 1.0f;
-        state->quaternion_wxyz[2] = 0.0f;
-        state->quaternion_wxyz[3] = 0.0f;
-    }
-    else
-    {
-        half = 0.5f * atan2f(s, dot);
-        state->quaternion_wxyz[0] = cosf(half);
-        state->quaternion_wxyz[1] = (x / s) * sinf(half);
-        state->quaternion_wxyz[2] = (y / s) * sinf(half);
-        state->quaternion_wxyz[3] = 0.0f;
-    }
-    Mahony_NormalizeQuat(state->quaternion_wxyz);
+
+    half_roll = (yz > 0.0f) ? 0.5f * atan2f(-accel[1], -accel[2]) : 0.0f;
+    half_pitch = 0.5f * atan2f(accel[0], yz);
+    cr = cosf(half_roll);
+    sr = sinf(half_roll);
+    cp = cosf(half_pitch);
+    sp = sinf(half_pitch);
+    q[0] = cp * cr;
+    q[1] = cp * sr;
+    q[2] = sp * cr;
+    q[3] = -sp * sr;
+    Mahony_NormalizeQuat(q);
     state->flags = MAHONY_FLAG_VALID | MAHONY_FLAG_INITIAL_ALIGNMENT;
     return 1;
 }
@@ -158,15 +151,24 @@ int Mahony_Update(MahonyState_t *state, const MahonyConfig_t *config, const floa
     return 1;
 }
 
-/* 欧拉角用于显示；控制可直接使用四元数，避免 ±pi 跳变。 */
+/* ZYX 欧拉角供控制及显示使用；航向在 ±π 处回绕。 */
 void Quaternion_ToEuler(const float q[4], float euler_rad[3])
 {
+    float yaw_x = (q[0] * q[0] - q[2] * q[2]) + (q[1] * q[1] - q[3] * q[3]);
+    float yaw_y = 2.0f * (q[0] * q[3] + q[1] * q[2]);
     float pitch = 2.0f * (q[0] * q[2] - q[3] * q[1]);
     if (pitch > 1.0f)
         pitch = 1.0f;
     if (pitch < -1.0f)
         pitch = -1.0f;
-    euler_rad[0] = atan2f(2.0f * (q[0] * q[1] + q[2] * q[3]), 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2]));
     euler_rad[1] = asinf(pitch);
-    euler_rad[2] = atan2f(2.0f * (q[0] * q[3] + q[1] * q[2]), 1.0f - 2.0f * (q[2] * q[2] + q[3] * q[3]));
+    /* 机体 X 轴恰好竖直时无法区分航向和横滚，约定航向为零，保留等效横滚。 */
+    if (yaw_x == 0.0f && yaw_y == 0.0f)
+    {
+        euler_rad[0] = atan2f(2.0f * q[0] * q[1], q[0] * q[0] - q[1] * q[1]);
+        euler_rad[2] = 0.0f;
+        return;
+    }
+    euler_rad[0] = atan2f(2.0f * (q[0] * q[1] + q[2] * q[3]), 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2]));
+    euler_rad[2] = atan2f(yaw_y, yaw_x);
 }

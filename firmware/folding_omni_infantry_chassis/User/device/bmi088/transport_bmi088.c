@@ -27,16 +27,18 @@
 #define ACCEL_LSB_TO_MPS2  0.00179532f /* 6 * 9.80665 / 32768 */
 
 /* 只保存APP提供的逻辑连接，不保存实际SPI或片选引脚。 */
-static Bmi088Connection_t s_connection;
+static Bmi088Connection_t s_imu_connection;
 typedef enum { BMI088_GYRO, BMI088_ACCEL } Bmi088Chip_e;
-static Bmi088TransportDiagnostics_t s_diagnostics;
+
+/* Watch 观察芯片识别和 SPI 读取失败计数。 */
+Bmi088TransportDiagnostics_t g_imu_spi_diag;
 
 /* 两颗芯片均以地址和值两个字节写寄存器；Board按逻辑端点选择片选。 */
 static int WriteRegister(Bmi088Chip_e chip, uint8_t reg, uint8_t value)
 {
     uint8_t tx[2] = {reg, value};
     uint8_t rx[2];
-    return BoardSpi_Transfer(chip == BMI088_GYRO ? s_connection.gyro : s_connection.accel,
+    return BoardSpi_Transfer(chip == BMI088_GYRO ? s_imu_connection.gyro : s_imu_connection.accel,
                              tx, rx, sizeof(tx));
 }
 
@@ -49,7 +51,7 @@ static int ReadRegisters(Bmi088Chip_e chip, uint8_t reg, uint8_t *data, uint16_t
         return 0;
     memset(tx, 0xFF, sizeof(tx));
     tx[0] = reg | 0x80u;
-    if (!BoardSpi_Transfer(chip == BMI088_GYRO ? s_connection.gyro : s_connection.accel,
+    if (!BoardSpi_Transfer(chip == BMI088_GYRO ? s_imu_connection.gyro : s_imu_connection.accel,
                             tx, rx, length + offset))
         return 0;
     memcpy(data, &rx[offset], length);
@@ -77,10 +79,10 @@ static int InitGyro(void)
         ok = 0;
     if (!WriteRegister(BMI088_GYRO, GYRO_INT_IO_MAP, 0x01u))
         ok = 0;
-    if (!ReadRegisters(BMI088_GYRO, GYRO_CHIP_ID, &s_diagnostics.gyro_chip_id, 1u))
+    if (!ReadRegisters(BMI088_GYRO, GYRO_CHIP_ID, &g_imu_spi_diag.gyro_chip_id, 1u))
         ok = 0;
-    s_diagnostics.gyro_chip_ok = (uint8_t)(ok && s_diagnostics.gyro_chip_id == 0x0Fu);
-    return s_diagnostics.gyro_chip_ok;
+    g_imu_spi_diag.gyro_chip_ok = (uint8_t)(ok && g_imu_spi_diag.gyro_chip_id == 0x0Fu);
+    return g_imu_spi_diag.gyro_chip_ok;
 }
 
 /* 加计复位后读ID激活SPI，配置±6g、1600Hz，不启用独立DRDY。 */
@@ -106,10 +108,10 @@ static int InitAccel(void)
         ok = 0;
     if (!WriteRegister(BMI088_ACCEL, ACCEL_INT_MAP_DATA, 0x00u))
         ok = 0;
-    if (!ReadRegisters(BMI088_ACCEL, ACCEL_CHIP_ID, &s_diagnostics.accel_chip_id, 1u))
+    if (!ReadRegisters(BMI088_ACCEL, ACCEL_CHIP_ID, &g_imu_spi_diag.accel_chip_id, 1u))
         ok = 0;
-    s_diagnostics.accel_chip_ok = (uint8_t)(ok && s_diagnostics.accel_chip_id == 0x1Eu);
-    return s_diagnostics.accel_chip_ok;
+    g_imu_spi_diag.accel_chip_ok = (uint8_t)(ok && g_imu_spi_diag.accel_chip_id == 0x1Eu);
+    return g_imu_spi_diag.accel_chip_ok;
 }
 
 /* 两颗芯片都执行初始化，不因第一颗失败而短路第二颗。 */
@@ -118,8 +120,8 @@ int Bmi088Transport_Init(const Bmi088Connection_t *connection)
     int gyro_ok, accel_ok;
     if (connection == 0)
         return 0;
-    s_connection = *connection;
-    memset(&s_diagnostics, 0, sizeof(s_diagnostics));
+    s_imu_connection = *connection;
+    memset(&g_imu_spi_diag, 0, sizeof(g_imu_spi_diag));
     gyro_ok = InitGyro();
     accel_ok = InitAccel();
     return gyro_ok && accel_ok;
@@ -133,7 +135,7 @@ int Bmi088Transport_ReadGyro(float gyro_rad_s[3])
         return 0;
     if (!ReadRegisters(BMI088_GYRO, GYRO_RATE_X_LSB, bytes, sizeof(bytes)))
     {
-        ++s_diagnostics.gyro_read_failures;
+        ++g_imu_spi_diag.gyro_read_failures;
         return 0;
     }
     for (i = 0u; i < 3u; ++i)
@@ -152,7 +154,7 @@ int Bmi088Transport_ReadAccel(float accel_mps2[3])
         return 0;
     if (!ReadRegisters(BMI088_ACCEL, ACCEL_X_LSB, bytes, sizeof(bytes)))
     {
-        ++s_diagnostics.accel_read_failures;
+        ++g_imu_spi_diag.accel_read_failures;
         return 0;
     }
     for (i = 0u; i < 3u; ++i)
@@ -172,7 +174,7 @@ int Bmi088Transport_ReadTemperature(float *temperature_c)
         return 0;
     if (!ReadRegisters(BMI088_ACCEL, ACCEL_TEMP_MSB, bytes, sizeof(bytes)))
     {
-        ++s_diagnostics.temperature_read_failures;
+        ++g_imu_spi_diag.temperature_read_failures;
         return 0;
     }
     raw = ((int32_t)bytes[0] << 3) | ((int32_t)bytes[1] >> 5);
@@ -180,7 +182,7 @@ int Bmi088Transport_ReadTemperature(float *temperature_c)
         raw -= 2048;
     if (raw == -1024)
     {
-        ++s_diagnostics.temperature_read_failures;
+        ++g_imu_spi_diag.temperature_read_failures;
         return 0;
     }
     *temperature_c = (float)raw * 0.125f + 23.0f;
@@ -191,5 +193,5 @@ int Bmi088Transport_ReadTemperature(float *temperature_c)
 void Bmi088Transport_GetDiagnostics(Bmi088TransportDiagnostics_t *diagnostics)
 {
     if (diagnostics)
-        *diagnostics = s_diagnostics;
+        *diagnostics = g_imu_spi_diag;
 }

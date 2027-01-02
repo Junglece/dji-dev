@@ -41,8 +41,8 @@ typedef struct
     uint8_t running, online;
 } GimbalYawState_t;
 
-static GimbalYawState_t s_yaw = {.motor = {0u, DJI_MOTOR_GM, 0u}};
-static int s_initialized;
+GimbalYawState_t g_gimbal_yaw = {.motor = {0u, DJI_MOTOR_GM, 0u}};
+static int s_gimbal_initialized;
 
 /* ===== 内部PID与Yaw计算 ===== */
 /* 圆周量取最短差，普通速度量直接相减。 */
@@ -146,14 +146,14 @@ static float GimbalControl_WrapSigned(float angle)
 /* APP绑定Yaw实例和对应CAN命令组，不在初始化时发出运动命令。 */
 int GimbalControl_Init(void)
 {
-    s_yaw.control.speed_pid = YAW_SPEED_PID_CONFIG;
-    s_yaw.control.position_pid = YAW_POSITION_PID_CONFIG;
-    GimbalPid_Reset(&s_yaw.speed_history);
-    GimbalPid_Reset(&s_yaw.position_history);
-    s_initialized = GimbalPid_IsConfigValid(&s_yaw.control.speed_pid, GIMBAL_SPEED_PID) &&
-                    GimbalPid_IsConfigValid(&s_yaw.control.position_pid, GIMBAL_POSITION_PID) &&
-                    DjiMotor_Init(s_yaw.motor, DJI_MOTOR_GM6020, DJI_MOTOR_DRIVE_VOLTAGE, &YAW_MOTOR_CONFIG);
-    return s_initialized;
+    g_gimbal_yaw.control.speed_pid = YAW_SPEED_PID_CONFIG;
+    g_gimbal_yaw.control.position_pid = YAW_POSITION_PID_CONFIG;
+    GimbalPid_Reset(&g_gimbal_yaw.speed_history);
+    GimbalPid_Reset(&g_gimbal_yaw.position_history);
+    s_gimbal_initialized = GimbalPid_IsConfigValid(&g_gimbal_yaw.control.speed_pid, GIMBAL_SPEED_PID) &&
+                    GimbalPid_IsConfigValid(&g_gimbal_yaw.control.position_pid, GIMBAL_POSITION_PID) &&
+                    DjiMotor_Init(g_gimbal_yaw.motor, DJI_MOTOR_GM6020, DJI_MOTOR_DRIVE_VOLTAGE, &YAW_MOTOR_CONFIG);
+    return s_gimbal_initialized;
 }
 
 /* Yaw目标和PID仅在本模块推进；操作解释与底盘协调在各自模块完成。 */
@@ -165,22 +165,22 @@ void GimbalControl_Step(uint32_t now_us, uint32_t dt_us, int output_enabled)
     GimbalYawControl_t control;
     float measured_position, measured_speed, pid_output;
     int running;
-    if (!s_initialized) return; /* 初始化失败不控制，也不在周期内重试。 */
+    if (!s_gimbal_initialized) return; /* 初始化失败不控制，也不在周期内重试。 */
     (void)GimbalControl_GetYawControl(&control);
     control.speed_reference_rad_s = 0.0f;
-    s_yaw.online = (uint8_t)DjiMotor_UpdateFeedback(s_yaw.motor);
+    g_gimbal_yaw.online = (uint8_t)DjiMotor_UpdateFeedback(g_gimbal_yaw.motor);
     (void)OperatorCommand_GetOutput(&input);
     /* STOP 期间仍判龄，恢复时不能使用已过期的采样。 */
     running = Bmi088_GetOutput(&imu) &&
         SampleAge_IsFresh(&imu_age, imu.timestamp_us, SystemTimebase_NowUs() - imu.timestamp_us, YAW_IMU_TIMEOUT_US) &&
-        s_yaw.online && input.mode != OPERATOR_STOP && output_enabled && (imu.attitude_flags & 1u) &&
+        g_gimbal_yaw.online && input.mode != OPERATOR_STOP && output_enabled && (imu.attitude_flags & 1u) &&
         isfinite(imu.euler_rad[2]) &&
         isfinite(imu.gyro_body_rad_s[2]);
     if (running)
     {
         measured_position = GimbalControl_WrapAngle(YAW_IMU_DIRECTION * imu.euler_rad[2]);
         measured_speed = YAW_IMU_DIRECTION * imu.gyro_body_rad_s[2];
-        if (!s_yaw.running)
+        if (!g_gimbal_yaw.running)
         {
             control.heading_target_rad = measured_position; /* 重新启用从当前朝向开始，不追旧目标。 */
         }
@@ -198,72 +198,72 @@ void GimbalControl_Step(uint32_t now_us, uint32_t dt_us, int output_enabled)
         if (dt_us != 0u)
         {
             float dt_s = (float)dt_us * 0.000001f;
-            control.speed_reference_rad_s = GimbalPid_Step(&s_yaw.position_history, &control.position_pid,
+            control.speed_reference_rad_s = GimbalPid_Step(&g_gimbal_yaw.position_history, &control.position_pid,
                 control.heading_target_rad, measured_position, dt_s, YAW_MAX_SPEED_RAD_S, YAW_TWO_PI);
-            pid_output = GimbalPid_Step(&s_yaw.speed_history, &control.speed_pid, control.speed_reference_rad_s,
+            pid_output = GimbalPid_Step(&g_gimbal_yaw.speed_history, &control.speed_pid, control.speed_reference_rad_s,
                 measured_speed, dt_s, 1.0f, 0.0f);
             if (!isfinite(pid_output))
             {
                 pid_output = 0.0f;
-                GimbalPid_Reset(&s_yaw.speed_history);
-                GimbalPid_Reset(&s_yaw.position_history);
+                GimbalPid_Reset(&g_gimbal_yaw.speed_history);
+                GimbalPid_Reset(&g_gimbal_yaw.position_history);
             }
-            (void)DjiMotor_SetEffort(s_yaw.motor, pid_output);
+            (void)DjiMotor_SetEffort(g_gimbal_yaw.motor, pid_output);
         }
         else
         {
-            GimbalPid_Reset(&s_yaw.speed_history);
-            GimbalPid_Reset(&s_yaw.position_history);
-            DjiMotor_Stop(s_yaw.motor);
+            GimbalPid_Reset(&g_gimbal_yaw.speed_history);
+            GimbalPid_Reset(&g_gimbal_yaw.position_history);
+            DjiMotor_Stop(g_gimbal_yaw.motor);
         }
 
     }
     else
     {
-        GimbalPid_Reset(&s_yaw.speed_history);
-        GimbalPid_Reset(&s_yaw.position_history);
-        DjiMotor_Stop(s_yaw.motor);
+        GimbalPid_Reset(&g_gimbal_yaw.speed_history);
+        GimbalPid_Reset(&g_gimbal_yaw.position_history);
+        DjiMotor_Stop(g_gimbal_yaw.motor);
     }
 
     taskENTER_CRITICAL();
-    s_yaw.running = (uint8_t)running;
-    s_yaw.control.heading_target_rad = control.heading_target_rad;
-    s_yaw.control.speed_reference_rad_s = control.speed_reference_rad_s;
+    g_gimbal_yaw.running = (uint8_t)running;
+    g_gimbal_yaw.control.heading_target_rad = control.heading_target_rad;
+    g_gimbal_yaw.control.speed_reference_rad_s = control.speed_reference_rad_s;
     taskEXIT_CRITICAL();
 }
 
 /* 复制APP惯性目标、速度参考与活动增益，不读取电机的effort请求。 */
 int GimbalControl_GetYawControl(GimbalYawControl_t *out)
 {
-    if (!s_initialized || !out) return 0;
+    if (!s_gimbal_initialized || !out) return 0;
     taskENTER_CRITICAL();
-    *out = s_yaw.control;
+    *out = g_gimbal_yaw.control;
     taskEXIT_CRITICAL();
     return 1;
 }
 /* 复制yaw反馈，不更新采样时间或执行解析。 */
 int GimbalControl_GetYawState(DjiMotorStateData_t *out)
 {
-    return s_initialized && s_yaw.online && DjiMotor_GetState(s_yaw.motor, out);
+    return s_gimbal_initialized && g_gimbal_yaw.online && DjiMotor_GetState(g_gimbal_yaw.motor, out);
 }
 /* 复制yaw控制结果，不运行PID或发送命令。 */
 int GimbalControl_GetYawOutput(DjiMotorOutputData_t *out)
 {
-    return s_initialized && DjiMotor_GetOutput(s_yaw.motor, out);
+    return s_gimbal_initialized && DjiMotor_GetOutput(g_gimbal_yaw.motor, out);
 }
 /* 返回Yaw当前是否具备运行条件，用于本拍跟随决策和观测。 */
 int GimbalControl_IsRunning(void)
 {
-    return s_yaw.running;
+    return g_gimbal_yaw.running;
 }
 /* 主机修改APP惯性环的一项增益；不访问电机PID，也不重置计算历史。 */
 int GimbalControl_SetYawPidParameter(GimbalPidLoop_e loop, GimbalPidParameter_e field, float value)
 {
     GimbalPidConfig_t pid;
     int accepted;
-    if (!s_initialized || (unsigned)loop > GIMBAL_POSITION_PID) return 0;
+    if (!s_gimbal_initialized || (unsigned)loop > GIMBAL_POSITION_PID) return 0;
     taskENTER_CRITICAL();
-    pid = loop == GIMBAL_SPEED_PID ? s_yaw.control.speed_pid : s_yaw.control.position_pid;
+    pid = loop == GIMBAL_SPEED_PID ? g_gimbal_yaw.control.speed_pid : g_gimbal_yaw.control.position_pid;
     switch (field)
     {
     case GIMBAL_PID_KP: pid.kp = value; break;
@@ -277,8 +277,8 @@ int GimbalControl_SetYawPidParameter(GimbalPidLoop_e loop, GimbalPidParameter_e 
     accepted = GimbalPid_IsConfigValid(&pid, loop);
     if (accepted)
     {
-        if (loop == GIMBAL_SPEED_PID) s_yaw.control.speed_pid = pid;
-        else s_yaw.control.position_pid = pid;
+        if (loop == GIMBAL_SPEED_PID) g_gimbal_yaw.control.speed_pid = pid;
+        else g_gimbal_yaw.control.position_pid = pid;
     }
     taskEXIT_CRITICAL();
     return accepted;

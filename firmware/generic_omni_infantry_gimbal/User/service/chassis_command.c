@@ -13,7 +13,7 @@
 
 static float s_follow_kp = CHASSIS_FOLLOW_KP_DEFAULT;
 static float s_follow_kd = CHASSIS_FOLLOW_KD_DEFAULT;
-static ChassisCommand_t s_command;
+ChassisCommand_t g_chassis_command_latest;
 
 /* 保留原自由/跟随/小陀螺行为；末端只做已有物理范围内的整数化。 */
 void ChassisCommand_Step(int output_enabled)
@@ -46,7 +46,7 @@ void ChassisCommand_Step(int output_enabled)
         }
     }
     taskENTER_CRITICAL();
-    s_command = command;
+    g_chassis_command_latest = command;
     taskEXIT_CRITICAL();
 }
 
@@ -54,7 +54,7 @@ void ChassisCommand_Step(int output_enabled)
 void ChassisCommand_GetOutput(ChassisCommand_t *out)
 {
     taskENTER_CRITICAL();
-    *out = s_command;
+    *out = g_chassis_command_latest;
     taskEXIT_CRITICAL();
 }
 

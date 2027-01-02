@@ -2,6 +2,7 @@
 #ifndef GIMBAL_CONTROL_H
 #define GIMBAL_CONTROL_H
 #include "device/dji_motor/dji_motor.h"
+#include "robot_link.h"
 /* ===== 对外参数格式和调参范围 ===== */
 typedef enum { GIMBAL_SPEED_PID = 0, GIMBAL_POSITION_PID = 1 } GimbalPidLoop_e;
 typedef struct
@@ -24,15 +25,15 @@ typedef struct
 #define YAW_MAX_SPEED_RAD_S 15.0f
 /* 目标超前实测航向的最大值（160度）。小于pi，保证位置环误差不触及翻号边界。 */
 #define YAW_TARGET_LEAD_MAX_RAD 2.7925268032f
-/* 小电脑绝对目标的时效；超过即退回遥控角速度输入，单位us。 */
-#define GIMBAL_AIM_TIMEOUT_US 100000u
+/* 沿用板间目标的时效阈值（us）。过期后退出视觉接管，不清空队列。 */
+#define GIMBAL_AIM_TIMEOUT_US ROBOT_LINK_PC_TARGET_TIMEOUT_US
 /* 云台控制正向为芯片+X，IMU参考Z为芯片-X；航向和角速度同时乘同一方向系数。 */
 #define YAW_IMU_DIRECTION -1.0f
 #define YAW_IMU_TIMEOUT_US 10000u
 
 #define YAW_FORWARD_RAD 5.808357f /* 安装零位：7573计数，单圈rad */
 
-/* Pitch单圈机械行程：最高330度(-30)，最低10度，跨0共40度。 */
+/* Pitch按编码器有符号角限位：最高330度(-30)、最低10度(+10)，跨0共40度；相对355度水平参考为抬头25度到低头15度。 */
 #define PITCH_HIGHEST_RAD (-0.5235987756f)
 #define PITCH_LOWEST_RAD   0.1745329252f
 #define PITCH_MAX_SPEED_RAD_S 10.0f /* 外环速度输出上限约573度/秒 */
@@ -92,6 +93,6 @@ int GimbalControl_SetYawPidParameter(GimbalPidLoop_e loop,
 int GimbalControl_SetPitchKp(DjiMotorPidLoop_e loop, float value);
 /* 手动自由档的重力前馈比例，写入仅存 RAM。 */
 int GimbalControl_SetPitchGravityFeedforwardScale(float scale);
-/* 复制配置比例与本拍加给速度内环的归一化前馈量。 */
+/* 两个输出指针均须非空，分别返回当前比例和最近一拍的归一化前馈量。 */
 void GimbalControl_GetPitchGravityFeedforward(float *scale, float *effort);
 #endif
